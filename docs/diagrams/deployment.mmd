@@ -1,0 +1,26 @@
+﻿flowchart TB
+  U[User Browser<br/>Storefront / Admin] -->|HTTPS| V[Vercel Hobby<br/>Next.js App Router]
+
+  V -->|HTTPS REST /api/v1| R[Render Free Web Service<br/>NestJS Modular Monolith<br/>API + worker + scheduler in same process]
+
+  R -->|Prisma + SQL over pooler| S[(Supabase Free PostgreSQL<br/>pg_trgm, unaccent, pgvector ready<br/>data + session/token hashes + job queue)]
+  R -->|Signed upload / media URL metadata| C[Cloudinary Free<br/>StorageProvider]
+  R -->|SMTP/API email| B[Brevo]
+  R -->|Sandbox API/webhook| Z[ZaloPay Sandbox]
+  R -->|Sandbox API/webhook| G[GHN Sandbox]
+
+  Z -. webhook (may miss on cold start) .-> R
+  G -. webhook (may miss on cold start) .-> R
+
+  UR[UptimeRobot<br/>ping GET /health every 5 min] -->|HTTPS| R
+  R -->|/health runs lightweight real DB query| S
+
+  GA[GitHub Actions<br/>scheduled pg_dump backup] -->|backup artifact/export| S
+  AD[Admin/Operator] -->|manual reconcile / retry / demo fallback| R
+
+  subgraph Notes["V1.0 demo constraints (no card, $0/month)"]
+    N1[No Redis / BullMQ / Upstash]
+    N2[No R2/S3 hard dependency in V1.0]
+    N3[No always-on worker; jobs best-effort when awake]
+    N4[Cold start accepted: use wake + reconcile fallback]
+  end
