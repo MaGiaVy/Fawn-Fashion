@@ -142,6 +142,12 @@ export function WorldModern2026() {
               BỘ SƯU TẬP
             </a>
             <Link
+              href="/catalog"
+              className="font-label text-label-md uppercase text-muted transition-colors hover:text-ink"
+            >
+              DANH MỤC
+            </Link>
+            <Link
               href="/story"
               className="font-label text-label-md uppercase text-muted transition-colors hover:text-ink"
             >

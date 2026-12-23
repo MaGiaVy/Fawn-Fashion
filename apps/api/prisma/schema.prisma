@@ -39,3 +39,205 @@ model JobQueue {
 
   @@map("job_queue")
 }
+
+// =============================================================================
+// GROUP 2: CATALOG (categories, brands, size_guides, products, attributes,
+//          attribute_values, product_variants, variant_attribute_values,
+//          product_images) + wishlist_items (docs/database_spec.md §2 & §4.3)
+// =============================================================================
+
+model Category {
+  id               String     @id @db.Uuid
+  parentId         String?    @map("parent_id") @db.Uuid
+  name             String     @db.VarChar(120)
+  slug             String     @db.VarChar(150)
+  description      String?    @db.Text
+  imageUrl         String?    @map("image_url") @db.VarChar(500)
+  level            Int        @default(0) @db.SmallInt
+  materializedPath String     @default("/") @map("materialized_path") @db.VarChar(500)
+  sortOrder        Int        @default(0) @map("sort_order")
+  isActive         Boolean    @default(true) @map("is_active")
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt        DateTime?  @map("deleted_at") @db.Timestamptz
+
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children Category[] @relation("CategoryTree")
+  products Product[]
+
+  @@index([parentId, sortOrder], map: "idx_categories_parent_sort")
+  @@map("categories")
+}
+
+model Brand {
+  id        String    @id @db.Uuid
+  name      String    @db.VarChar(120)
+  slug      String    @db.VarChar(150)
+  logoUrl   String?   @map("logo_url") @db.VarChar(500)
+  isActive  Boolean   @default(true) @map("is_active")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz
+
+  products Product[]
+
+  @@map("brands")
+}
+
+model SizeGuide {
+  id        String   @id @db.Uuid
+  name      String   @db.VarChar(150)
+  chartData Json?    @map("chart_data") @db.JsonB
+  imageUrl  String?  @map("image_url") @db.VarChar(500)
+  notes     String?  @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  products Product[]
+
+  @@map("size_guides")
+}
+
+model Product {
+  id                 String    @id @db.Uuid
+  categoryId         String    @map("category_id") @db.Uuid
+  brandId            String?   @map("brand_id") @db.Uuid
+  sizeGuideId        String?   @map("size_guide_id") @db.Uuid
+  styleCode          String    @map("style_code") @db.VarChar(50)
+  name               String    @db.VarChar(200)
+  slug               String    @db.VarChar(220)
+  description        String?   @db.Text
+  material           String?   @db.VarChar(150)
+  fitStyle           String?   @map("fit_style") @db.VarChar(100)
+  careInstructions   String?   @map("care_instructions") @db.Text
+  videoUrl           String?   @map("video_url") @db.VarChar(500)
+  basePrice          BigInt    @map("base_price")
+  baseCompareAtPrice BigInt?   @map("base_compare_at_price")
+  minPrice           BigInt    @default(0) @map("min_price")
+  maxPrice           BigInt    @default(0) @map("max_price")
+  totalSold          Int       @default(0) @map("total_sold")
+  avgRating          Decimal   @default(0.00) @map("avg_rating") @db.Decimal(3, 2)
+  reviewCount        Int       @default(0) @map("review_count")
+  status             String    @default("DRAFT") @db.VarChar(20)
+  searchText         String    @default("") @map("search_text") @db.Text
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz
+
+  category      Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  brand         Brand?           @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  sizeGuide     SizeGuide?       @relation(fields: [sizeGuideId], references: [id], onDelete: SetNull)
+  variants      ProductVariant[]
+  images        ProductImage[]
+  wishlistItems WishlistItem[]
+
+  @@index([categoryId, status, createdAt(sort: Desc)], map: "idx_products_cat_status_created")
+  @@index([status, minPrice], map: "idx_products_status_min_price")
+  @@index([status, totalSold(sort: Desc)], map: "idx_products_status_sold")
+  @@index([brandId, status], map: "idx_products_brand_status")
+  @@map("products")
+}
+
+model Attribute {
+  id           String   @id @db.Uuid
+  code         String   @unique(map: "uq_attributes_code") @db.VarChar(50)
+  name         String   @db.VarChar(100)
+  displayType  String   @default("TEXT_PILL") @map("display_type") @db.VarChar(30)
+  isFilterable Boolean  @default(true) @map("is_filterable")
+  sortOrder    Int      @default(0) @map("sort_order")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  values AttributeValue[]
+
+  @@map("attributes")
+}
+
+model AttributeValue {
+  id          String   @id @db.Uuid
+  attributeId String   @map("attribute_id") @db.Uuid
+  value       String   @db.VarChar(100)
+  slug        String   @db.VarChar(100)
+  code        String   @db.VarChar(20)
+  hexColor    String?  @map("hex_color") @db.Char(7)
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  attribute     Attribute               @relation(fields: [attributeId], references: [id], onDelete: Restrict)
+  variantLinks  VariantAttributeValue[]
+  productImages ProductImage[]
+
+  @@unique([attributeId, slug], map: "uq_attribute_values_attr_slug")
+  @@index([attributeId, sortOrder], map: "idx_attribute_values_attr_sort")
+  @@map("attribute_values")
+}
+
+model ProductVariant {
+  id                     String    @id @db.Uuid
+  productId              String    @map("product_id") @db.Uuid
+  sku                    String    @db.VarChar(64)
+  variantLabel           String    @default("Mặc định") @map("variant_label") @db.VarChar(150)
+  attributeSignature     String    @default("DEFAULT") @map("attribute_signature") @db.VarChar(255)
+  priceOverride          BigInt?   @map("price_override")
+  compareAtPriceOverride BigInt?   @map("compare_at_price_override")
+  weightGrams            Int       @default(300) @map("weight_grams")
+  isDefault              Boolean   @default(false) @map("is_default")
+  isActive               Boolean   @default(true) @map("is_active")
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt              DateTime? @map("deleted_at") @db.Timestamptz
+
+  product         Product                 @relation(fields: [productId], references: [id], onDelete: Restrict)
+  attributeValues VariantAttributeValue[]
+
+  @@index([productId, isActive], map: "idx_product_variants_product_active")
+  @@map("product_variants")
+}
+
+model VariantAttributeValue {
+  variantId        String @map("variant_id") @db.Uuid
+  attributeValueId String @map("attribute_value_id") @db.Uuid
+
+  variant        ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  attributeValue AttributeValue @relation(fields: [attributeValueId], references: [id], onDelete: Restrict)
+
+  @@id([variantId, attributeValueId])
+  @@index([attributeValueId, variantId], map: "idx_vav_attr_value_variant")
+  @@map("variant_attribute_values")
+}
+
+model ProductImage {
+  id                    String   @id @db.Uuid
+  productId             String   @map("product_id") @db.Uuid
+  colorAttributeValueId String?  @map("color_attribute_value_id") @db.Uuid
+  objectKey             String   @map("object_key") @db.VarChar(500)
+  imageUrl              String   @map("image_url") @db.VarChar(500)
+  altText               String?  @map("alt_text") @db.VarChar(255)
+  sortOrder             Int      @default(0) @map("sort_order") @db.SmallInt
+  isPrimary             Boolean  @default(false) @map("is_primary")
+  width                 Int?
+  height                Int?
+  mimeType              String?  @map("mime_type") @db.VarChar(50)
+  fileSizeBytes         Int?     @map("file_size_bytes")
+  isEmbeddingIndexed    Boolean  @default(false) @map("is_embedding_indexed")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  product             Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  colorAttributeValue AttributeValue? @relation(fields: [colorAttributeValueId], references: [id], onDelete: SetNull)
+
+  @@index([productId, isPrimary(sort: Desc), sortOrder(sort: Asc)], map: "idx_product_images_product_sort")
+  @@map("product_images")
+}
+
+// shortcut: user_id FK to users(id) will be attached when Auth (#3) creates the users table
+model WishlistItem {
+  userId    String   @map("user_id") @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+  @@index([userId, createdAt(sort: Desc)], map: "idx_wishlist_user_created")
+  @@map("wishlist_items")
+}

@@ -1,0 +1,413 @@
+import { PrismaClient } from '@prisma/client';
+import {
+  buildAttributeSignature,
+  normalizeSearchText,
+} from '../src/common/vietnamese';
+
+const prisma = new PrismaClient();
+
+// Deterministic UUIDs so seed is idempotent across re-runs
+const IDS = {
+  catRootWear: '01950000-0000-7000-8000-000000000001',
+  catBlazer: '01950000-0000-7000-8000-000000000002',
+  catBottom: '01950000-0000-7000-8000-000000000003',
+  catAccessories: '01950000-0000-7000-8000-000000000004',
+  brandFawn: '01950000-0000-7000-8000-000000000010',
+  sizeGuideBlazer: '01950000-0000-7000-8000-000000000020',
+  attrColor: '01950000-0000-7000-8000-000000000100',
+  attrSize: '01950000-0000-7000-8000-000000000101',
+  colorSand: '01950000-0000-7000-8000-000000000201',
+  colorIvory: '01950000-0000-7000-8000-000000000202',
+  colorObsidian: '01950000-0000-7000-8000-000000000203',
+  colorCrimson: '01950000-0000-7000-8000-000000000204',
+  sizeS: '01950000-0000-7000-8000-000000000301',
+  sizeM: '01950000-0000-7000-8000-000000000302',
+  sizeL: '01950000-0000-7000-8000-000000000303',
+  sizeTailored: '01950000-0000-7000-8000-000000000304',
+  prodBlazerSand: '01950000-0000-7000-8000-000000001001',
+  prodSkirtPattern: '01950000-0000-7000-8000-000000001002',
+  prodIvoryVest: '01950000-0000-7000-8000-000000001003',
+  prodTrenchHeritage: '01950000-0000-7000-8000-000000001004',
+  prodToteCanvas: '01950000-0000-7000-8000-000000001005',
+  prodSilkScarf: '01950000-0000-7000-8000-000000001006',
+};
+
+async function main() {
+  // 1. Categories (2-level hierarchy)
+  const categories = [
+    {
+      id: IDS.catRootWear,
+      parentId: null,
+      name: 'Trang phục Fawn',
+      slug: 'trang-phuc',
+      level: 0,
+      materializedPath: `/${IDS.catRootWear}/`,
+      sortOrder: 10,
+    },
+    {
+      id: IDS.catBlazer,
+      parentId: IDS.catRootWear,
+      name: 'Blazer & Áo khoác',
+      slug: 'blazer',
+      level: 1,
+      materializedPath: `/${IDS.catRootWear}/${IDS.catBlazer}/`,
+      sortOrder: 20,
+    },
+    {
+      id: IDS.catBottom,
+      parentId: IDS.catRootWear,
+      name: 'Chân váy & Phối kèm',
+      slug: 'phoi-kem',
+      level: 1,
+      materializedPath: `/${IDS.catRootWear}/${IDS.catBottom}/`,
+      sortOrder: 30,
+    },
+    {
+      id: IDS.catAccessories,
+      parentId: null,
+      name: 'Phụ kiện Di sản',
+      slug: 'phu-kien',
+      level: 0,
+      materializedPath: `/${IDS.catAccessories}/`,
+      sortOrder: 40,
+    },
+  ];
+
+  for (const c of categories) {
+    await prisma.category.upsert({
+      where: { id: c.id },
+      update: { name: c.name, slug: c.slug, materializedPath: c.materializedPath, level: c.level },
+      create: c,
+    });
+  }
+
+  // 2. Brand & Size Guide
+  await prisma.brand.upsert({
+    where: { id: IDS.brandFawn },
+    update: {},
+    create: { id: IDS.brandFawn, name: 'Fawn Atelier', slug: 'fawn-atelier' },
+  });
+
+  await prisma.sizeGuide.upsert({
+    where: { id: IDS.sizeGuideBlazer },
+    update: {},
+    create: {
+      id: IDS.sizeGuideBlazer,
+      name: 'Bảng thông số Blazer & Trang phục Fawn',
+      notes: 'Phom vai rủ cổ điển. Nếu thích mặc ôm gọn vai, chọn lùi 1 cỡ.',
+      chartData: {
+        columns: ['Size', 'Chiều cao (cm)', 'Cân nặng (kg)', 'Ngực (cm)', 'Vai (cm)'],
+        rows: [
+          ['S', '155 – 163', '45 – 53', '82 – 86', '38'],
+          ['M', '160 – 168', '52 – 60', '87 – 92', '40'],
+          ['L', '166 – 175', '60 – 70', '93 – 98', '42'],
+          ['May đo', 'Theo số đo', 'Theo số đo', 'Tùy chỉnh', 'Tùy chỉnh'],
+        ],
+      },
+    },
+  });
+
+  // 3. Attributes & Values
+  await prisma.attribute.upsert({
+    where: { id: IDS.attrColor },
+    update: {},
+    create: {
+      id: IDS.attrColor,
+      code: 'color',
+      name: 'Màu sắc',
+      displayType: 'COLOR_SWATCH',
+      sortOrder: 1,
+    },
+  });
+  await prisma.attribute.upsert({
+    where: { id: IDS.attrSize },
+    update: {},
+    create: {
+      id: IDS.attrSize,
+      code: 'size',
+      name: 'Kích thước',
+      displayType: 'TEXT_PILL',
+      sortOrder: 2,
+    },
+  });
+
+  const attrValues = [
+    { id: IDS.colorSand, attributeId: IDS.attrColor, value: 'Cát Sa Mạc', slug: 'cat', code: 'CAT', hexColor: '#C8B89A', sortOrder: 1 },
+    { id: IDS.colorIvory, attributeId: IDS.attrColor, value: 'Trắng Ngà', slug: 'nga', code: 'NGA', hexColor: '#F3EFE7', sortOrder: 2 },
+    { id: IDS.colorObsidian, attributeId: IDS.attrColor, value: 'Đen Tuyền', slug: 'den', code: 'DEN', hexColor: '#0E0E0E', sortOrder: 3 },
+    { id: IDS.colorCrimson, attributeId: IDS.attrColor, value: 'Đỏ Son', slug: 'do-son', code: 'DOS', hexColor: '#B3261E', sortOrder: 4 },
+    { id: IDS.sizeS, attributeId: IDS.attrSize, value: 'S', slug: 's', code: 'S', hexColor: null, sortOrder: 1 },
+    { id: IDS.sizeM, attributeId: IDS.attrSize, value: 'M', slug: 'm', code: 'M', hexColor: null, sortOrder: 2 },
+    { id: IDS.sizeL, attributeId: IDS.attrSize, value: 'L', slug: 'l', code: 'L', hexColor: null, sortOrder: 3 },
+    { id: IDS.sizeTailored, attributeId: IDS.attrSize, value: 'May đo', slug: 'may-do', code: 'MD', hexColor: null, sortOrder: 4 },
+  ];
+
+  for (const av of attrValues) {
+    await prisma.attributeValue.upsert({
+      where: { id: av.id },
+      update: {},
+      create: av,
+    });
+  }
+
+  // 4. Products covering all 3 Variant shapes:
+  // (a) Color + Size: Blazer Dạ Cát, Vest Ngà Cổ Điển, Chân Váy Họa Tiết, Măng-tô Di Sản
+  // (b) Color only: Túi Tote Canvas Di Sản
+  // (c) Single Default Variant: Khăn Lụa Tơ Tằm 1968
+  const products = [
+    {
+      id: IDS.prodBlazerSand,
+      categoryId: IDS.catBlazer,
+      brandId: IDS.brandFawn,
+      sizeGuideId: IDS.sizeGuideBlazer,
+      styleCode: 'FW-BLZ-01',
+      name: 'Blazer Dạ Cát',
+      slug: 'blazer-da-cat',
+      description:
+        'Thiết kế chủ lực của Fawn: phom vai rủ tự nhiên, hai hàng khuy sừng mài thủ công và đường chiết lưng tinh giản.',
+      material: 'Len pha 320gsm',
+      fitStyle: 'Suông cổ điển',
+      careInstructions: 'Giặt khô chuyên dụng, ủi hơi nước nhiệt độ thấp.',
+      basePrice: 2_450_000n,
+      baseCompareAtPrice: 2_890_000n,
+      totalSold: 128,
+      images: [
+        { key: 'fawn/products/blz-01-model', url: '/images/look_blazer_sand.jpg', colorId: IDS.colorSand, primary: true, sort: 0, alt: 'Blazer Dạ Cát mẫu mặc' },
+        { key: 'fawn/products/blz-01-front', url: '/images/blazer_front.jpg', colorId: IDS.colorObsidian, primary: false, sort: 1, alt: 'Blazer mặt trước' },
+        { key: 'fawn/products/blz-01-flatlay', url: '/images/blazer_flatlay.jpg', colorId: null, primary: false, sort: 2, alt: 'Blazer bố cục phẳng' },
+        { key: 'fawn/products/blz-01-fabric', url: '/images/blazer_fabric.jpg', colorId: null, primary: false, sort: 3, alt: 'Cận cảnh thớ vải len pha 320gsm' },
+        { key: 'fawn/products/blz-01-buttons', url: '/images/blazer_buttons.jpg', colorId: null, primary: false, sort: 4, alt: 'Chi tiết khuy sừng thủ công' },
+      ],
+      variants: [
+        { sku: 'FW-BLZ-01-CAT-S', label: 'Cát Sa Mạc / S', attrIds: [IDS.colorSand, IDS.sizeS], isDefault: false },
+        { sku: 'FW-BLZ-01-CAT-M', label: 'Cát Sa Mạc / M', attrIds: [IDS.colorSand, IDS.sizeM], isDefault: true },
+        { sku: 'FW-BLZ-01-CAT-L', label: 'Cát Sa Mạc / L', attrIds: [IDS.colorSand, IDS.sizeL], isDefault: false },
+        { sku: 'FW-BLZ-01-DEN-M', label: 'Đen Tuyền / M', attrIds: [IDS.colorObsidian, IDS.sizeM], priceOverride: 2_590_000n, isDefault: false },
+        { sku: 'FW-BLZ-01-DEN-L', label: 'Đen Tuyền / L', attrIds: [IDS.colorObsidian, IDS.sizeL], priceOverride: 2_590_000n, isDefault: false },
+      ],
+    },
+    {
+      id: IDS.prodSkirtPattern,
+      categoryId: IDS.catBottom,
+      brandId: IDS.brandFawn,
+      sizeGuideId: IDS.sizeGuideBlazer,
+      styleCode: 'FW-SKT-02',
+      name: 'Chân Váy Họa Tiết',
+      slug: 'chan-vay-hoa-tiet',
+      description:
+        'Chân váy midi dệt họa tiết chìm lấy cảm hứng từ hoa văn gạch bông Sài Gòn, chuyển động êm khi sải bước.',
+      material: 'Lụa tơ dệt nổi',
+      fitStyle: 'Chữ A midi',
+      careInstructions: 'Giặt tay nước lạnh, phơi trong bóng râm.',
+      basePrice: 1_650_000n,
+      baseCompareAtPrice: null,
+      totalSold: 74,
+      images: [
+        { key: 'fawn/products/skt-02-model', url: '/images/look_skirt_pattern.jpg', colorId: IDS.colorIvory, primary: true, sort: 0, alt: 'Chân Váy Họa Tiết mẫu mặc' },
+        { key: 'fawn/products/skt-02-fabric', url: '/images/blazer_fabric.jpg', colorId: null, primary: false, sort: 1, alt: 'Bề mặt lụa dệt nổi' },
+      ],
+      variants: [
+        { sku: 'FW-SKT-02-NGA-S', label: 'Trắng Ngà / S', attrIds: [IDS.colorIvory, IDS.sizeS], isDefault: false },
+        { sku: 'FW-SKT-02-NGA-M', label: 'Trắng Ngà / M', attrIds: [IDS.colorIvory, IDS.sizeM], isDefault: true },
+        { sku: 'FW-SKT-02-NGA-L', label: 'Trắng Ngà / L', attrIds: [IDS.colorIvory, IDS.sizeL], isDefault: false },
+      ],
+    },
+    {
+      id: IDS.prodIvoryVest,
+      categoryId: IDS.catBlazer,
+      brandId: IDS.brandFawn,
+      sizeGuideId: IDS.sizeGuideBlazer,
+      styleCode: 'FW-VST-03',
+      name: 'Vest Ngà Cổ Điển',
+      slug: 'vest-nga-co-dien',
+      description:
+        'Mẫu tái bản từ sổ lưu trữ năm 1968, giữ nguyên tỷ lệ ve cổ điển nhưng xử lý đường may phẳng tối giản.',
+      material: 'Linen thô Nhật 240gsm',
+      fitStyle: 'Ôm nhẹ eo',
+      careInstructions: 'Giặt nhẹ nước lạnh, ủi ẩm mặt trái.',
+      basePrice: 1_890_000n,
+      baseCompareAtPrice: 2_150_000n,
+      totalSold: 96,
+      images: [
+        { key: 'fawn/products/vst-03-model', url: '/images/look_ivory_vest.jpg', colorId: IDS.colorIvory, primary: true, sort: 0, alt: 'Vest Ngà Cổ Điển' },
+        { key: 'fawn/products/vst-03-buttons', url: '/images/blazer_buttons.jpg', colorId: null, primary: false, sort: 1, alt: 'Khuy ngà cổ điển' },
+      ],
+      variants: [
+        { sku: 'FW-VST-03-NGA-S', label: 'Trắng Ngà / S', attrIds: [IDS.colorIvory, IDS.sizeS], isDefault: true },
+        { sku: 'FW-VST-03-NGA-M', label: 'Trắng Ngà / M', attrIds: [IDS.colorIvory, IDS.sizeM], isDefault: false },
+      ],
+    },
+    {
+      id: IDS.prodTrenchHeritage,
+      categoryId: IDS.catBlazer,
+      brandId: IDS.brandFawn,
+      sizeGuideId: IDS.sizeGuideBlazer,
+      styleCode: 'FW-TRN-04',
+      name: 'Măng-tô Di Sản',
+      slug: 'mang-to-di-san',
+      description:
+        'Áo khoác dáng dài chuẩn mực phòng trưng bày 2026, đủ rộng để khoác ngoài blazer len mà vẫn gọn vai.',
+      material: 'Gabardine chống thấm nhẹ',
+      fitStyle: 'Dáng dài qua gối',
+      careInstructions: 'Giặt khô, treo móc gỗ bản rộng.',
+      basePrice: 3_290_000n,
+      baseCompareAtPrice: null,
+      totalSold: 51,
+      images: [
+        { key: 'fawn/products/trn-04-model', url: '/images/look_trench_heritage.jpg', colorId: IDS.colorSand, primary: true, sort: 0, alt: 'Măng-tô Di Sản' },
+      ],
+      variants: [
+        { sku: 'FW-TRN-04-CAT-M', label: 'Cát Sa Mạc / M', attrIds: [IDS.colorSand, IDS.sizeM], isDefault: true },
+        { sku: 'FW-TRN-04-CAT-L', label: 'Cát Sa Mạc / L', attrIds: [IDS.colorSand, IDS.sizeL], isDefault: false },
+      ],
+    },
+    {
+      id: IDS.prodToteCanvas,
+      categoryId: IDS.catAccessories,
+      brandId: IDS.brandFawn,
+      sizeGuideId: null,
+      styleCode: 'FW-BAG-05',
+      name: 'Túi Tote Canvas Di Sản',
+      slug: 'tui-tote-canvas-di-san',
+      description:
+        'Phụ kiện chỉ phân loại theo màu sắc: vải bố dệt dày 16oz, quai da thuộc thực vật khâu tay.',
+      material: 'Canvas 16oz & da thuộc',
+      fitStyle: 'Freesize',
+      careInstructions: 'Lau sạch bằng khăn ẩm, tránh ngâm nước.',
+      basePrice: 890_000n,
+      baseCompareAtPrice: null,
+      totalSold: 62,
+      images: [
+        { key: 'fawn/products/bag-05-flat', url: '/images/blazer_flatlay.jpg', colorId: IDS.colorIvory, primary: true, sort: 0, alt: 'Túi Tote Canvas Di Sản' },
+      ],
+      // Case (b): Color only, no Size
+      variants: [
+        { sku: 'FW-BAG-05-NGA', label: 'Trắng Ngà', attrIds: [IDS.colorIvory], isDefault: true },
+        { sku: 'FW-BAG-05-DEN', label: 'Đen Tuyền', attrIds: [IDS.colorObsidian], isDefault: false },
+        { sku: 'FW-BAG-05-DOS', label: 'Đỏ Son', attrIds: [IDS.colorCrimson], isDefault: false },
+      ],
+    },
+    {
+      id: IDS.prodSilkScarf,
+      categoryId: IDS.catAccessories,
+      brandId: IDS.brandFawn,
+      sizeGuideId: null,
+      styleCode: 'FW-SCF-06',
+      name: 'Khăn Lụa Tơ Tằm 1968',
+      slug: 'khan-lua-to-tam-1968',
+      description:
+        'Phiên bản đơn lẻ (1 biến thể mặc định): lụa tằm Bảo Lộc viền cuộn tay thủ công.',
+      material: 'Lụa tằm Bảo Lộc 100%',
+      fitStyle: '90 × 90 cm',
+      careInstructions: 'Giặt tay bằng dầu gội dịu nhẹ.',
+      basePrice: 650_000n,
+      baseCompareAtPrice: 790_000n,
+      totalSold: 85,
+      images: [
+        { key: 'fawn/products/scf-06-fabric', url: '/images/blazer_fabric.jpg', colorId: null, primary: true, sort: 0, alt: 'Khăn Lụa Tơ Tằm 1968' },
+      ],
+      // Case (c): Single Default Variant (empty attribute list -> attribute_signature = 'DEFAULT')
+      variants: [
+        { sku: 'FW-SCF-06-DEF', label: 'Mặc định', attrIds: [], isDefault: true },
+      ],
+    },
+  ];
+
+  for (const p of products) {
+    const prices = p.variants.map((v) => Number(('priceOverride' in v && v.priceOverride) ? v.priceOverride : p.basePrice));
+    const searchText = normalizeSearchText([
+      p.name,
+      p.styleCode,
+      p.material,
+      p.fitStyle,
+      'Fawn Atelier',
+      ...p.variants.map((v) => v.sku),
+    ]);
+
+    await prisma.product.upsert({
+      where: { id: p.id },
+      update: { searchText, status: 'ACTIVE', minPrice: BigInt(Math.min(...prices)), maxPrice: BigInt(Math.max(...prices)) },
+      create: {
+        id: p.id,
+        categoryId: p.categoryId,
+        brandId: p.brandId,
+        sizeGuideId: p.sizeGuideId,
+        styleCode: p.styleCode,
+        name: p.name,
+        slug: p.slug,
+        description: p.description,
+        material: p.material,
+        fitStyle: p.fitStyle,
+        careInstructions: p.careInstructions,
+        basePrice: p.basePrice,
+        baseCompareAtPrice: p.baseCompareAtPrice,
+        minPrice: BigInt(Math.min(...prices)),
+        maxPrice: BigInt(Math.max(...prices)),
+        totalSold: p.totalSold,
+        status: 'ACTIVE',
+        searchText,
+      },
+    });
+
+    // Replace images idempotently
+    await prisma.productImage.deleteMany({ where: { productId: p.id } });
+    for (let i = 0; i < p.images.length; i++) {
+      const img = p.images[i];
+      await prisma.productImage.create({
+        data: {
+          id: `01950000-0000-7000-8000-${p.id.slice(-8)}${String(i + 1).padStart(4, '0')}`.slice(0, 36),
+          productId: p.id,
+          colorAttributeValueId: img.colorId,
+          objectKey: img.key,
+          imageUrl: img.url,
+          altText: img.alt,
+          sortOrder: img.sort,
+          isPrimary: img.primary,
+          mimeType: 'image/jpeg',
+          isEmbeddingIndexed: false,
+        },
+      });
+    }
+
+    for (let i = 0; i < p.variants.length; i++) {
+      const v = p.variants[i];
+      const signature = buildAttributeSignature(v.attrIds);
+      const existingVar = await prisma.productVariant.findFirst({
+        where: { productId: p.id, sku: v.sku },
+      });
+      if (!existingVar) {
+        const varId = `01950000-0000-7000-9000-${p.id.slice(-8)}${String(i + 1).padStart(4, '0')}`.slice(0, 36);
+        await prisma.productVariant.create({
+          data: {
+            id: varId,
+            productId: p.id,
+            sku: v.sku,
+            variantLabel: v.label,
+            attributeSignature: signature,
+            priceOverride: 'priceOverride' in v && v.priceOverride ? v.priceOverride : null,
+            isDefault: v.isDefault,
+            isActive: true,
+            ...(v.attrIds.length > 0
+              ? {
+                  attributeValues: {
+                    create: v.attrIds.map((attributeValueId) => ({ attributeValueId })),
+                  },
+                }
+              : {}),
+          },
+        });
+      }
+    }
+  }
+
+  console.log('Seeded Fawn catalog (categories, attributes, brands, size guides, 6 products across all 3 variant shapes).');
+}
+
+main()
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

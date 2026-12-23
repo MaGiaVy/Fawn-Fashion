@@ -88,6 +88,9 @@ export function WorldClassic1968() {
           <a href="#np-catalog" className="font-label text-label-lg uppercase text-roast hover:text-primary">
             Tem thư
           </a>
+          <Link href="/catalog" className="font-label text-label-lg uppercase text-roast hover:text-primary">
+            Danh mục &amp; Tìm kiếm
+          </Link>
           <Link href="/story" className="font-label text-label-lg uppercase text-roast hover:text-primary">
             Giấc mơ 1968–2026
           </Link>

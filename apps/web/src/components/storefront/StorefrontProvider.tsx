@@ -15,6 +15,7 @@ import {
   computeCartSummary,
   getProductById,
   type CartItem,
+  type CartItemMeta,
   type CategoryFilter,
   type Era,
   type ProductSize,
@@ -59,7 +60,12 @@ interface StorefrontContextValue {
   openQuickView: (id: string) => void;
   closeQuickView: () => void;
   toggleFav: (productId: string) => void;
-  addToCart: (productId: string, size?: ProductSize, originEl?: HTMLElement | null) => void;
+  addToCart: (
+    productId: string,
+    size?: ProductSize,
+    originEl?: HTMLElement | null,
+    meta?: CartItemMeta,
+  ) => void;
   updateCartQty: (index: number, delta: number) => void;
   removeCartItem: (index: number) => void;
   switchEra: (target: Era) => void;
@@ -143,22 +149,43 @@ export function StorefrontProvider({
     [showToast],
   );
 
-  const commitCartItem = useCallback((productId: string, size: ProductSize) => {
-    setCart((prev) => {
-      const idx = prev.findIndex((i) => i.productId === productId && i.size === size);
-      if (idx >= 0) {
-        const copy = [...prev];
-        copy[idx] = { ...copy[idx], qty: copy[idx].qty + 1 };
-        return copy;
-      }
-      return [...prev, { productId, size, qty: 1 }];
-    });
-  }, []);
+  const commitCartItem = useCallback(
+    (productId: string, size: ProductSize, meta?: CartItemMeta) => {
+      setCart((prev) => {
+        const keySku = meta?.sku;
+        const idx = prev.findIndex((i) =>
+          keySku ? i.sku === keySku : i.productId === productId && i.size === size,
+        );
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = { ...copy[idx], qty: copy[idx].qty + 1 };
+          return copy;
+        }
+        return [
+          ...prev,
+          {
+            productId,
+            size,
+            qty: 1,
+            ...(meta ?? {}),
+          },
+        ];
+      });
+    },
+    [],
+  );
 
   const addToCart = useCallback(
-    (productId: string, size: ProductSize = 'M', originEl?: HTMLElement | null) => {
+    (
+      productId: string,
+      size: ProductSize = 'M',
+      originEl?: HTMLElement | null,
+      meta?: CartItemMeta,
+    ) => {
       const product = getProductById(productId);
-      if (!product) return;
+      const resolvedName = meta?.name ?? product?.name;
+      const resolvedImg = meta?.img ?? product?.img;
+      if (!resolvedName || !resolvedImg) return;
 
       // Mark "ĐÃ THÊM ✓" feedback for 1.6s in 2026 Flagship (DESIGN.md)
       const prevTimer = addedTimersRef.current.get(productId);
@@ -178,10 +205,10 @@ export function StorefrontProvider({
       const dockRect = cartDockRef.current?.getBoundingClientRect();
 
       if (reduced || !dockRect) {
-        commitCartItem(productId, size);
+        commitCartItem(productId, size, meta);
         setDockBumpSeq((n) => n + 1);
         if (era === 'classic') setInkStampSeq((n) => n + 1);
-        showToast(`Đã thêm ${product.name} (Size ${size})`);
+        showToast(`Đã thêm ${resolvedName} (${meta?.variantLabel ?? `Size ${size}`})`);
         return;
       }
 
@@ -205,7 +232,7 @@ export function StorefrontProvider({
           id,
           era: flightEra,
           productId,
-          productImg: product.img,
+          productImg: resolvedImg,
           size,
           startX,
           startY,
@@ -217,7 +244,7 @@ export function StorefrontProvider({
 
       // Commit item immediately when flight lands on the Dock button
       setTimeout(() => {
-        commitCartItem(productId, size);
+        commitCartItem(productId, size, meta);
         setDockBumpSeq((n) => n + 1);
         if (flightEra === 'classic') setInkStampSeq((n) => n + 1);
         setFlights((prev) => prev.filter((f) => f.id !== id));

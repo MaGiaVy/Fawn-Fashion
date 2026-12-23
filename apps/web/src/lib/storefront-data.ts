@@ -18,7 +18,15 @@ export interface StorefrontProduct {
   desc: string;
 }
 
-export interface CartItem {
+export interface CartItemMeta {
+  name: string;
+  price: number;
+  img: string;
+  sku?: string;
+  variantLabel?: string;
+}
+
+export interface CartItem extends Partial<CartItemMeta> {
   productId: string;
   size: ProductSize;
   qty: number;
@@ -185,9 +193,10 @@ export function computeCartSummary(
   let subtotal = 0;
   for (const item of cart) {
     const product = products.find((p) => p.id === item.productId);
-    if (!product) continue;
+    const unitPrice = item.price ?? product?.price;
+    if (unitPrice === undefined) continue;
     totalQty += item.qty;
-    subtotal += product.price * item.qty;
+    subtotal += unitPrice * item.qty;
   }
   const freeshipRemaining = Math.max(0, FREESHIP_THRESHOLD - subtotal);
   const freeshipProgressPct = Math.min(100, Math.round((subtotal / FREESHIP_THRESHOLD) * 100));

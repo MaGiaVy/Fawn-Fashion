@@ -132,27 +132,31 @@ export function CartDrawer() {
               ) : (
                 cart.map((item, idx) => {
                   const product = getProductById(item.productId);
-                  if (!product) return null;
+                  const name = item.name ?? product?.name;
+                  const img = item.img ?? product?.img;
+                  const price = item.price ?? product?.price;
+                  if (!name || !img || price === undefined) return null;
                   return (
                     <div
-                      key={`${item.productId}-${item.size}`}
+                      key={`${item.sku ?? item.productId}-${item.size}`}
                       className={`flex gap-gutter-md border-b pb-gutter-md ${
                         isClassic ? 'border-roast/20' : 'border-media-bg'
                       }`}
                     >
                       <img
-                        src={product.img}
-                        alt={product.name}
+                        src={img}
+                        alt={name}
                         className="h-20 w-16 shrink-0 bg-media-bg object-cover"
                       />
                       <div className="flex min-w-0 flex-1 flex-col justify-between">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate font-title text-body-md font-medium">
-                              {product.name}
+                              {name}
                             </p>
                             <p className="font-mono text-[11px] uppercase text-subtle">
-                              Size {item.size}
+                              {item.variantLabel ?? `Size ${item.size}`}
+                              {item.sku ? ` · ${item.sku}` : ''}
                             </p>
                           </div>
                           <button
@@ -173,7 +177,7 @@ export function CartDrawer() {
                             <button
                               type="button"
                               onClick={() => updateCartQty(idx, -1)}
-                              aria-label={`Giảm số lượng ${product.name}`}
+                              aria-label={`Giảm số lượng ${name}`}
                               className="flex h-7 w-7 items-center justify-center hover:bg-surface"
                             >
                               −
@@ -184,14 +188,14 @@ export function CartDrawer() {
                             <button
                               type="button"
                               onClick={() => updateCartQty(idx, 1)}
-                              aria-label={`Tăng số lượng ${product.name}`}
+                              aria-label={`Tăng số lượng ${name}`}
                               className="flex h-7 w-7 items-center justify-center hover:bg-surface"
                             >
                               +
                             </button>
                           </div>
                           <span className="font-mono text-mono-md tabular-price">
-                            {formatVnd(product.price * item.qty)}
+                            {formatVnd(price * item.qty)}
                           </span>
                         </div>
                       </div>
