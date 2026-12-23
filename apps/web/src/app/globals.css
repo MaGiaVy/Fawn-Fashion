@@ -1,0 +1,224 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* 1968 · Báo In */
+  --fawn-cream: #efe7d4;
+  --fawn-foam: #f7f1e3;
+  --fawn-linen: #f3efe7;
+  --fawn-roast: #1b1712;
+  --fawn-crema: #756b5b;
+  --fawn-red: #b3261e;
+  --fawn-red-deep: #8a1c16;
+
+  /* 2026 · Flagship */
+  --fawn-bg: #ffffff;
+  --fawn-surface: #f6f5f2;
+  --fawn-media-bg: #f1efea;
+  --fawn-ink: #0e0e0e;
+  --fawn-muted: #55534e;
+  --fawn-subtle: #6e6c68;
+  --fawn-line: rgba(14, 14, 14, 0.1);
+}
+
+html,
+body {
+  overflow-x: hidden;
+}
+
+@layer utilities {
+  /* Prevent clipping Vietnamese diacritics in masked reveal headings (DESIGN.md) */
+  .vi-reveal-safe {
+    line-height: 1.1;
+    padding-top: 0.16em;
+    margin-top: -0.16em;
+  }
+
+  .tabular-price {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ==================== 1968 · BÁO IN EDITORIAL TEXTURES ==================== */
+.np-paper {
+  background-color: #efe7d4;
+  background-image: radial-gradient(rgb(27 23 18 / 0.045) 1px, transparent 1.2px);
+  background-size: 4px 4px;
+}
+
+.newsprint {
+  filter: grayscale(0.86) sepia(0.24) contrast(1.08);
+  transition: filter 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.np-hero-frame:hover .newsprint,
+.group:hover .newsprint {
+  filter: none;
+  transform: scale(1.02);
+}
+
+.menu-print {
+  filter: grayscale(1) sepia(0.28) contrast(1.12) brightness(1.04);
+  mix-blend-mode: multiply;
+  transition: filter 0.45s cubic-bezier(0.22, 1, 0.36, 1), transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.postage:hover .menu-print {
+  filter: none;
+  mix-blend-mode: normal;
+  transform: scale(1.05);
+}
+
+.postage {
+  --hole: 5px;
+  --step: 14px;
+  padding: 9px;
+  background: radial-gradient(circle at center, transparent var(--hole), #1b1712 calc(var(--hole) + 0.5px))
+    calc(var(--step) / -2) calc(var(--step) / -2) / var(--step) var(--step) round;
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.postage-inner {
+  background: #f7f1e3;
+  outline: 2px solid #b3261e;
+  outline-offset: -2px;
+  padding: 11px;
+}
+
+.np-stamp {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  z-index: 6;
+  border: 2px solid #b3261e;
+  color: #b3261e;
+  background: rgba(247, 241, 227, 0.92);
+  padding: 4px 10px;
+  font-family: var(--font-oswald), 'Oswald', sans-serif;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  transform: rotate(-4deg);
+}
+
+.np-dropcap::first-letter {
+  float: left;
+  font-family: var(--font-playfair), 'Playfair Display', serif;
+  font-weight: 900;
+  font-size: 56px;
+  line-height: 0.84;
+  padding-right: 10px;
+  padding-top: 4px;
+  color: #b3261e;
+}
+
+@keyframes npTicker {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+.np-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: npTicker 28s linear infinite;
+}
+.np-ticker:hover .np-marquee-track {
+  animation-play-state: paused;
+}
+
+/* ==================== 2026 · FLAGSHIP 3D RING & DIPTYCH ==================== */
+.md-ring-stage {
+  perspective: 1150px;
+  transform-style: preserve-3d;
+}
+.md-ring-plate {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 216px;
+  aspect-ratio: 3 / 4;
+  margin-left: -108px;
+  margin-top: -144px;
+  will-change: transform, opacity, filter;
+  transition: border-color 0.25s ease;
+}
+
+@media (max-width: 600px) {
+  .md-ring-plate {
+    width: 172px;
+    margin-left: -86px;
+    margin-top: -115px;
+  }
+}
+
+.md-portrait > img {
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.md-portrait:hover > img {
+  transform: scale(1.02);
+}
+
+.md-spot-anchor {
+  position: absolute;
+  padding: 14px;
+  transform: translate(-50%, -50%);
+  z-index: 8;
+}
+.md-hover-card {
+  position: absolute;
+  width: 214px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(6px);
+  transition:
+    opacity 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 15;
+}
+.md-spot-anchor:hover .md-hover-card,
+.md-spot-anchor:focus-within .md-hover-card {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+@keyframes floatMote {
+  0% {
+    transform: translate3d(0, 12vh, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(3vw, -18vh, 0);
+    opacity: 0;
+  }
+}
+.fawn-mote {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  background: rgba(179, 38, 30, 0.28);
+  animation: floatMote linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .np-marquee-track,
+  .fawn-mote {
+    animation: none !important;
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "fawn-fashion-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"@fawn/*\" dev",
+    "build": "pnpm --filter \"@fawn/*\" build",
+    "lint": "pnpm --filter \"@fawn/*\" lint",
+    "typecheck": "pnpm --filter \"@fawn/*\" typecheck",
+    "test": "pnpm --filter \"@fawn/*\" test",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:generate": "pnpm --filter @fawn/api prisma:generate",
+    "db:migrate": "pnpm --filter @fawn/api prisma:migrate"
+  }
+}

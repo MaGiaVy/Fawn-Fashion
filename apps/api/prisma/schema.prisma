@@ -1,0 +1,41 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum JobStatus {
+  QUEUED
+  PROCESSING
+  RETRY_WAITING
+  SUCCEEDED
+  FAILED
+  DEAD_LETTER
+  CANCELLED
+
+  @@map("job_status_enum")
+}
+
+model JobQueue {
+  id          String    @id @db.Uuid
+  jobType     String    @map("job_type") @db.VarChar(80)
+  dedupeKey   String?   @map("dedupe_key") @db.VarChar(200)
+  payload     Json      @default("{}") @db.JsonB
+  status      JobStatus @default(QUEUED)
+  priority    Int       @default(5) @db.SmallInt
+  attempts    Int       @default(0) @db.SmallInt
+  maxAttempts Int       @default(5) @map("max_attempts") @db.SmallInt
+  runAt       DateTime  @default(now()) @map("run_at") @db.Timestamptz
+  lockedAt    DateTime? @map("locked_at") @db.Timestamptz
+  lockedBy    String?   @map("locked_by") @db.VarChar(100)
+  lastError   String?   @map("last_error") @db.Text
+  completedAt DateTime? @map("completed_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("job_queue")
+}
