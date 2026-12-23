@@ -13,6 +13,11 @@ Issues and specs for this repo (`MaGiaVy/Fawn-Fashion`) live as GitHub issues. U
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`.
+- **Issue Artifacts (`gh` 2.108+)**:
+  - List artifacts on an issue: `gh issue artifact list <number>`
+  - View an artifact: `gh issue artifact view <number> <artifact-id>`
+  - Attach a Markdown plan, interactive HTML prototype, or named URL: `gh issue artifact create <number> <file-or-url> --name "<title>"` (avoid parentheses in `--name`).
+  - Always check `gh issue artifact list <number>` when starting work on an issue so attached specs, Stitch links, or HTML mockups are not missed.
 
 Before the first `gh issue create` of a session, confirm target repo with `gh repo view --json nameWithOwner` (must be `MaGiaVy/Fawn-Fashion`).
 
