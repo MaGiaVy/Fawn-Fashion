@@ -96,12 +96,15 @@ Tất cả tôn trọng `prefers-reduced-motion`, chỉ animate `transform`, `op
   - `1968 · Báo In`: **phong bì lá thư bưu điện** giấy ngà có nắp gập & dấu sáp đỏ bay parabol **`1350ms`** (dừng nhẹ `150ms` đầu), chạm dock nảy nhẹ + dấu mực `+1`.
   - `2026 · Flagship`: **khung ảnh studio 4 góc ngắm mảnh** kèm nhãn `{size}` lướt **`1100ms`**, chạm dock nháy số + đổi nhãn nút `ĐÃ THÊM ✓` trong `1.6s`.
 
+- **Landing Page giới thiệu (`/` hoặc `/story` — "Giấc Mơ Hai Thời Đại"):** Không khí **poetic, dreamy, vintage → modern** với chuyển cảnh mượt và khớp khung ảnh (spring lerp `0.085`, cross-dissolve chồng pha không đứt đoạn, hạt bụi phim cổ & ánh nắng ấm tan dần sang ánh sáng trắng 2026): (I) Trang báo in `Fawn Atelier` chữ serif nghiêng mở khung mềm `clip-path` → (II) Chuyển giao ánh nắng biên mềm (`mask-image` feather `24%`) trên cùng 1 chân dung khóa khung ảnh từ sepia 1968 sang màu vải thật 100% 2026 → (III) 5 khung Polaroid thớ vải & chi tiết Blazer lơ lửng nghiêng nhẹ theo chuột → (IV) Dải phim ký ức trên nền vải lanh ấm `#f3efe7` (focus bloom ở khung giữa + năm serif nghiêng `1968 → 2026`) → (V) Cổng rèm 50/50 (`1968 · Báo In` vs `2026 · Flagship`, hover giãn mềm). Kết nối xuyên suốt bằng sợi chỉ lụa SVG mảnh và nút **`Bỏ qua → Vào cửa hàng`** ở góc trên.
+
 ---
 
-## Tham chiếu 8 Màn Hình Chuẩn trên Stitch (`projects/5966808568791229961`)
+## Tham chiếu 9 Màn Hình Chuẩn trên Stitch (`projects/5966808568791229961`)
 
 | Màn hình | Stitch Node ID | Đường dẫn file trên Stitch |
 | :--- | :--- | :--- |
+| **Landing Page (Sợi Chỉ Xuyên Hai Thời Đại)** | `node_14297005726619174207` | `screens/fawn-landing/FawnScrollWorldLanding.html` |
 | **Trang chủ (Hai Thời Đại)** | `node_4403800641658152625` | `screens/doecapy-storefront/DoeCapyStorefront.html` *(cần đổi tên brand → `Fawn` khi implement)* |
 | **Đăng nhập & Đăng ký** | `node_10877815161159965386` | `screens/doecapy-auth/DoeCapyAuth.html` |
 | **Danh mục & Tìm kiếm** | `node_4661982277379945378` | `screens/doecapy-catalog/DoeCapyCatalog.html` |
