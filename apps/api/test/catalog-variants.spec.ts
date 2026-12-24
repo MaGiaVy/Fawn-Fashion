@@ -284,6 +284,29 @@ describe('Catalog Variants, Categories, Attributes, Cloudinary Signed Upload & W
     });
   });
 
+  describe('ProductsService hard delete (Issue #5 fix)', () => {
+    it('hard-deletes product and its variants (no soft-archive)', async () => {
+      const tx = {
+        productVariant: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
+        product: { delete: jest.fn().mockResolvedValue({ id: 'prod-1' }) },
+      };
+      const prisma = {
+        product: {
+          findFirst: jest.fn().mockResolvedValue({ id: 'prod-1' }),
+        },
+        $transaction: jest.fn().mockImplementation((fn: (t: typeof tx) => unknown) => fn(tx)),
+      } as unknown as PrismaService;
+
+      const service = new ProductsService(prisma, {} as unknown as CategoriesService, storage);
+      await expect(service.softDeleteProduct('prod-1')).resolves.toEqual({
+        deleted: true,
+        id: 'prod-1',
+      });
+      expect(tx.productVariant.deleteMany).toHaveBeenCalledWith({ where: { productId: 'prod-1' } });
+      expect(tx.product.delete).toHaveBeenCalledWith({ where: { id: 'prod-1' } });
+    });
+  });
+
   describe('CategoriesService sibling uniqueness, cycle protection & delete dependency guard', () => {
     it('rejects duplicate category name under the same parent_id (§3.5)', async () => {
       const prisma = {
@@ -335,6 +358,23 @@ describe('Catalog Variants, Categories, Attributes, Cloudinary Signed Upload & W
       await expect(service.remove('cat-1')).rejects.toMatchObject({
         errorCode: 'CATEGORY_HAS_DEPENDENCIES',
       });
+    });
+
+    it('hard-deletes category when it has no children and no products (BR-CAT-05/06)', async () => {
+      const prisma = {
+        category: {
+          findFirst: jest.fn().mockResolvedValue({ id: 'cat-1', deletedAt: null }),
+          count: jest.fn().mockResolvedValue(0),
+          delete: jest.fn().mockResolvedValue({ id: 'cat-1' }),
+        },
+        product: {
+          count: jest.fn().mockResolvedValue(0),
+        },
+      } as unknown as PrismaService;
+
+      const service = new CategoriesService(prisma);
+      await expect(service.remove('cat-1')).resolves.toEqual({ deleted: true, id: 'cat-1' });
+      expect(prisma.category.delete).toHaveBeenCalledWith({ where: { id: 'cat-1' } });
     });
   });
 

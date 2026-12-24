@@ -1281,17 +1281,12 @@ export class ProductsService {
         HttpStatus.NOT_FOUND,
       );
     }
-    const now = new Date();
-    await this.prisma.$transaction([
-      this.prisma.productVariant.updateMany({
-        where: { productId: id, deletedAt: null },
-        data: { deletedAt: now, isActive: false },
-      }),
-      this.prisma.product.update({
-        where: { id },
-        data: { deletedAt: now, status: 'ARCHIVED' },
-      }),
-    ]);
+
+    // shortcut: check Order/inventory_transactions history in #6/#8 + SUPER_ADMIN guard in #3
+    await this.prisma.$transaction(async (tx) => {
+      await tx.productVariant.deleteMany({ where: { productId: id } });
+      await tx.product.delete({ where: { id } });
+    });
     return { deleted: true, id };
   }
 }

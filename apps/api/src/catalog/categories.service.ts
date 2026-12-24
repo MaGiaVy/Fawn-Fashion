@@ -515,9 +515,8 @@ export class CategoriesService {
       );
     }
 
-    await this.prisma.category.update({
+    await this.prisma.category.delete({
       where: { id },
-      data: { deletedAt: new Date(), isActive: false },
     });
 
     return { deleted: true, id };
