@@ -2,14 +2,20 @@ import 'reflect-metadata';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import * as cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { getJwtAccessSecret } from './auth/jwt-auth.guard';
 
 async function bootstrap(): Promise<void> {
+  // Fail fast if required JWT secrets are missing in non-dev environments (security_spec.md §8)
+  getJwtAccessSecret();
+
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   app.set('trust proxy', 1);
   app.use(helmet());
+  app.use(cookieParser());
 
   const allowedOrigins = (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
     .split(',')

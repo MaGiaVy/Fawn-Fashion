@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   IsBoolean,
@@ -9,6 +17,10 @@ import {
   IsString,
   Length,
 } from 'class-validator';
+import { RequirePermissions } from '../auth/decorators';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PermissionsGuard } from '../auth/permissions.guard';
+import { PERMISSIONS } from '../auth/rbac.constants';
 import { okResponse } from '../common/api-response';
 import { AttributesService } from './attributes.service';
 
@@ -196,32 +208,37 @@ export class PublicBrandsController {
   }
 }
 
-// shortcut: wait for #3 JwtAuthGuard/RBAC on admin attribute routes
 @Controller('admin/attributes')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AdminAttributesController {
   constructor(private readonly attributes: AttributesService) {}
 
   @Get()
+  @RequirePermissions(PERMISSIONS.CATALOG_READ)
   async list() {
     return okResponse(await this.attributes.listAdminAttributes());
   }
 
   @Post()
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async create(@Body() dto: CreateAttributeDto) {
     return okResponse(await this.attributes.createAttribute(dto));
   }
 
   @Patch(':id')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async update(@Param('id') id: string, @Body() dto: UpdateAttributeDto) {
     return okResponse(await this.attributes.updateAttribute(id, dto));
   }
 
   @Post(':id/values')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async createValue(@Param('id') id: string, @Body() dto: CreateAttributeValueDto) {
     return okResponse(await this.attributes.createAttributeValue(id, dto));
   }
 
   @Patch(':id/values/:valueId')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async updateValue(
     @Param('id') id: string,
     @Param('valueId') valueId: string,
@@ -231,43 +248,49 @@ export class AdminAttributesController {
   }
 }
 
-// shortcut: wait for #3 JwtAuthGuard/RBAC on admin brand routes
 @Controller('admin/brands')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AdminBrandsController {
   constructor(private readonly attributes: AttributesService) {}
 
   @Get()
+  @RequirePermissions(PERMISSIONS.CATALOG_READ)
   async list() {
     return okResponse(await this.attributes.listAdminBrands());
   }
 
   @Post()
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async create(@Body() dto: CreateBrandDto) {
     return okResponse(await this.attributes.createBrand(dto));
   }
 
   @Patch(':id')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async update(@Param('id') id: string, @Body() dto: UpdateBrandDto) {
     return okResponse(await this.attributes.updateBrand(id, dto));
   }
 }
 
-// shortcut: wait for #3 JwtAuthGuard/RBAC on admin size-guide routes
 @Controller('admin/size-guides')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AdminSizeGuidesController {
   constructor(private readonly attributes: AttributesService) {}
 
   @Get()
+  @RequirePermissions(PERMISSIONS.CATALOG_READ)
   async list() {
     return okResponse(await this.attributes.listSizeGuides());
   }
 
   @Post()
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async create(@Body() dto: CreateSizeGuideDto) {
     return okResponse(await this.attributes.createSizeGuide(dto));
   }
 
   @Patch(':id')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async update(@Param('id') id: string, @Body() dto: UpdateSizeGuideDto) {
     return okResponse(await this.attributes.updateSizeGuide(id, dto));
   }

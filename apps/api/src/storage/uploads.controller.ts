@@ -1,6 +1,19 @@
-import { Body, Controller, Inject, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  HttpStatus,
+  Inject,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { IsIn, IsInt, IsOptional, IsString, IsUUID, Min } from 'class-validator';
-import { okResponse } from '../common/api-response';
+import type { AuthenticatedUser } from '../auth/auth.types';
+import { CurrentUser, RequirePermissions } from '../auth/decorators';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PermissionsGuard } from '../auth/permissions.guard';
+import { PERMISSIONS, ROLE_CODES } from '../auth/rbac.constants';
+import { BusinessException, okResponse } from '../common/api-response';
 import {
   STORAGE_PROVIDER,
   type StorageProvider,
@@ -23,15 +36,33 @@ export class CreateUploadSignatureDto {
   product_id?: string;
 }
 
-// shortcut: wait for #3 JwtAuthGuard/RBAC + rate-limit on upload signature endpoint (security_spec.md §6.5)
 @Controller('uploads')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class UploadsController {
   constructor(
     @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider,
   ) {}
 
   @Post('signature')
-  createSignature(@Body() dto: CreateUploadSignatureDto) {
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @RequirePermissions(PERMISSIONS.UPLOADS_SIGN)
+  createSignature(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateUploadSignatureDto,
+  ) {
+    // Only catalog managers / SUPER_ADMIN may sign uploads for products or categories
+    if (
+      (dto.folder === 'products' || dto.folder === 'categories') &&
+      !user.roles.includes(ROLE_CODES.SUPER_ADMIN) &&
+      !user.permissions.includes(PERMISSIONS.CATALOG_MANAGE)
+    ) {
+      throw new BusinessException(
+        'AUTH_FORBIDDEN',
+        'Bạn không có quyền tải ảnh lên thư mục sản phẩm hoặc danh mục.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
     const signed = this.storage.createUploadSignature({
       folder: dto.folder,
       mimeType: dto.mime_type,

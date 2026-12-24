@@ -8,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import {
@@ -23,6 +24,10 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { RequirePermissions } from '../auth/decorators';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { PermissionsGuard } from '../auth/permissions.guard';
+import { PERMISSIONS } from '../auth/rbac.constants';
 import { okResponse } from '../common/api-response';
 import {
   STORAGE_PROVIDER,
@@ -305,8 +310,8 @@ export class PublicProductsController {
   }
 }
 
-// shortcut: wait for #3 JwtAuthGuard/RBAC on admin product routes
 @Controller('admin/products')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AdminProductsController {
   constructor(
     private readonly products: ProductsService,
@@ -314,6 +319,7 @@ export class AdminProductsController {
   ) {}
 
   @Get()
+  @RequirePermissions(PERMISSIONS.CATALOG_READ)
   async list(
     @Query('page') page?: string,
     @Query('limit') limit?: string,
@@ -332,36 +338,43 @@ export class AdminProductsController {
   }
 
   @Get(':id')
+  @RequirePermissions(PERMISSIONS.CATALOG_READ)
   async detail(@Param('id') id: string) {
     return okResponse(await this.products.getAdminById(id));
   }
 
   @Post()
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async create(@Body() dto: CreateProductDto) {
     return okResponse(await this.products.create(dto));
   }
 
   @Patch(':id')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async update(@Param('id') id: string, @Body() dto: UpdateProductDto) {
     return okResponse(await this.products.update(id, dto));
   }
 
   @Patch(':id/status')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async changeStatus(@Param('id') id: string, @Body() dto: ChangeProductStatusDto) {
     return okResponse(await this.products.changeStatus(id, dto.status));
   }
 
   @Delete(':id')
+  @RequirePermissions(PERMISSIONS.CATALOG_HARD_DELETE)
   async remove(@Param('id') id: string) {
     return okResponse(await this.products.softDeleteProduct(id));
   }
 
   @Post(':id/variants')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async addVariant(@Param('id') id: string, @Body() dto: VariantInputDto) {
     return okResponse(await this.products.addVariant(id, dto));
   }
 
   @Patch(':id/variants/:variantId')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async updateVariant(
     @Param('id') id: string,
     @Param('variantId') variantId: string,
@@ -371,6 +384,7 @@ export class AdminProductsController {
   }
 
   @Post(':id/media/upload-signature')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async createMediaSignature(@Param('id') id: string, @Body() dto: MediaSignatureDto) {
     const signed = this.storage.createUploadSignature({
       folder: 'products',
@@ -382,11 +396,13 @@ export class AdminProductsController {
   }
 
   @Post(':id/media')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async attachMedia(@Param('id') id: string, @Body() dto: AttachMediaDto) {
     return okResponse(await this.products.attachImage(id, dto));
   }
 
   @Delete(':id/media/:mediaId')
+  @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async deleteMedia(@Param('id') id: string, @Param('mediaId') mediaId: string) {
     return okResponse(await this.products.deleteImage(id, mediaId));
   }

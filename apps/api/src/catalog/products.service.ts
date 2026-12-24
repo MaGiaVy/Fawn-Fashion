@@ -1282,7 +1282,7 @@ export class ProductsService {
       );
     }
 
-    // shortcut: check Order/inventory_transactions history in #6/#8 + SUPER_ADMIN guard in #3
+    // shortcut: check Order/inventory_transactions history in #6/#8
     await this.prisma.$transaction(async (tx) => {
       await tx.productVariant.deleteMany({ where: { productId: id } });
       await tx.product.delete({ where: { id } });

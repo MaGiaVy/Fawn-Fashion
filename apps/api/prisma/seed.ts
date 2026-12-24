@@ -1,4 +1,11 @@
 import { PrismaClient } from '@prisma/client';
+import { hashPassword } from '../src/auth/password-policy';
+import {
+  PERMISSION_DEFINITIONS,
+  ROLE_CODES,
+  ROLE_PERMISSION_MATRIX,
+  SYSTEM_ROLES,
+} from '../src/auth/rbac.constants';
 import {
   buildAttributeSignature,
   normalizeSearchText,
@@ -32,7 +39,109 @@ const IDS = {
   prodSilkScarf: '01950000-0000-7000-8000-000000001006',
 };
 
+async function seedRbacAndUsers() {
+  for (const role of SYSTEM_ROLES) {
+    await prisma.role.upsert({
+      where: { code: role.code },
+      update: { name: role.name, description: role.description, isSystem: true },
+      create: {
+        id: role.id,
+        code: role.code,
+        name: role.name,
+        description: role.description,
+        isSystem: true,
+      },
+    });
+  }
+
+  for (const perm of PERMISSION_DEFINITIONS) {
+    await prisma.permission.upsert({
+      where: { key: perm.key },
+      update: { module: perm.module, description: perm.description },
+      create: {
+        id: perm.id,
+        key: perm.key,
+        module: perm.module,
+        description: perm.description,
+      },
+    });
+  }
+
+  const roleByCode = new Map(
+    (await prisma.role.findMany()).map((r) => [r.code, r.id]),
+  );
+  const permByKey = new Map(
+    (await prisma.permission.findMany()).map((p) => [p.key, p.id]),
+  );
+
+  for (const [roleCode, permKeys] of Object.entries(ROLE_PERMISSION_MATRIX)) {
+    const roleId = roleByCode.get(roleCode);
+    if (!roleId) continue;
+    for (const key of permKeys) {
+      const permissionId = permByKey.get(key);
+      if (!permissionId) continue;
+      await prisma.rolePermission.upsert({
+        where: { roleId_permissionId: { roleId, permissionId } },
+        update: {},
+        create: { roleId, permissionId },
+      });
+    }
+  }
+
+  const demoPasswordHash = await hashPassword('FawnAtelier1968');
+  const demoUsers = [
+    {
+      id: '01950000-0000-7000-7200-000000000001',
+      email: 'superadmin@fawn.vn',
+      fullName: 'Quản trị tối cao Fawn',
+      roleCode: ROLE_CODES.SUPER_ADMIN,
+    },
+    {
+      id: '01950000-0000-7000-7200-000000000002',
+      email: 'admin@fawn.vn',
+      fullName: 'Quản trị viên Fawn',
+      roleCode: ROLE_CODES.ADMIN,
+    },
+    {
+      id: '01950000-0000-7000-7200-000000000003',
+      email: 'minhthu@fawn.vn',
+      fullName: 'Nguyễn Minh Thư',
+      roleCode: ROLE_CODES.CUSTOMER,
+    },
+  ];
+
+  for (const u of demoUsers) {
+    const existing = await prisma.user.findFirst({
+      where: { email: u.email, deletedAt: null },
+    });
+    const userId = existing?.id ?? u.id;
+    if (!existing) {
+      await prisma.user.create({
+        data: {
+          id: userId,
+          email: u.email,
+          passwordHash: demoPasswordHash,
+          fullName: u.fullName,
+          status: 'ACTIVE',
+          emailVerifiedAt: new Date(),
+        },
+      });
+    }
+    const roleId = roleByCode.get(u.roleCode);
+    if (roleId) {
+      await prisma.userRole.upsert({
+        where: { userId_roleId: { userId, roleId } },
+        update: {},
+        create: { userId, roleId },
+      });
+    }
+  }
+}
+
 async function main() {
+  // 0. RBAC 6 roles, permissions & demo users
+  await seedRbacAndUsers();
+
   // 1. Categories (2-level hierarchy)
   const categories = [
     {
