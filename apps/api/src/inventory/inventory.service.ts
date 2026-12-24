@@ -653,10 +653,7 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
           HttpStatus.BAD_REQUEST,
         );
       }
-      if (
-        item.expected_version !== undefined &&
-        (!Number.isInteger(item.expected_version) || item.expected_version < 0)
-      ) {
+      if (!Number.isInteger(item.expected_version) || item.expected_version < 0) {
         throw new BusinessException(
           'VALIDATION_ERROR',
           'expected_version phải là số nguyên không âm.',
@@ -666,10 +663,17 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Aggregate duplicate sku_id and sort ascending (BR-INV-04)
-    const bySku = new Map<string, { qty: number; expectedVersion?: number }>();
+    const bySku = new Map<string, { qty: number; expectedVersion: number }>();
     for (const item of input.items) {
       const prev = bySku.get(item.sku_id);
       if (prev) {
+        if (prev.expectedVersion !== item.expected_version) {
+          throw new BusinessException(
+            'VALIDATION_ERROR',
+            'expected_version phải nhất quán cho cùng một SKU trong phiếu nhập kho.',
+            HttpStatus.BAD_REQUEST,
+          );
+        }
         prev.qty += item.qty;
       } else {
         bySku.set(item.sku_id, {
@@ -702,11 +706,6 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
       for (const [variantId, { qty, expectedVersion }] of sorted) {
         await this.ensureInventoryItem(tx, variantId, warehouse.id);
 
-        const versionClause =
-          expectedVersion !== undefined
-            ? Prisma.sql`AND version = ${expectedVersion}`
-            : Prisma.empty;
-
         const updated = await tx.$queryRaw<UpdatedInventoryRow[]>`
           UPDATE inventory_items
           SET on_hand_qty = on_hand_qty + ${qty},
@@ -718,7 +717,7 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
               updated_at = NOW()
           WHERE warehouse_id = ${warehouse.id}::uuid
             AND variant_id = ${variantId}::uuid
-            ${versionClause}
+            AND version = ${expectedVersion}
           RETURNING
             id, on_hand_qty, reserved_qty, available_qty,
             low_stock_threshold, low_stock_alert_sent, version

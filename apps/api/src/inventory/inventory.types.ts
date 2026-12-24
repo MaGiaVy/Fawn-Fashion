@@ -74,7 +74,7 @@ export interface StockInInput {
   items: Array<{
     sku_id: string;
     qty: number;
-    expected_version?: number;
+    expected_version: number;
   }>;
 }
 

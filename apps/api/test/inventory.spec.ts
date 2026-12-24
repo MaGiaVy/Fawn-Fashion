@@ -725,7 +725,10 @@ describe('Inventory Core: Anti-oversell, Inline Lazy Release, Optimistic Lock & 
     const inventoryService = new InventoryService(h.prisma);
 
     // Record 1 inventory transaction on SKU_A so it has history
-    await inventoryService.stockIn({ items: [{ sku_id: SKU_A, qty: 1 }] }, 'actor-1');
+    await inventoryService.stockIn(
+      { items: [{ sku_id: SKU_A, qty: 1, expected_version: 3 }] },
+      'actor-1',
+    );
     // Now SKU_A has onHand=8, reserved=2, available=6
 
     const mockCategories = {
@@ -770,13 +773,17 @@ describe('Inventory Core: Anti-oversell, Inline Lazy Release, Optimistic Lock & 
         }),
       },
       productVariant: {
-        findFirst: jest.fn().mockResolvedValue({
-          id: SKU_A,
-          productId: 'prod-1',
-          sku: 'FW-BLZ-01-CAT-M',
-          isActive: true,
-          priceOverride: null,
-          compareAtPriceOverride: null,
+        findFirst: jest.fn().mockImplementation(async (args: { where?: { id?: string; sku?: string; NOT?: { id?: string } } }) => {
+          // Duplicate-SKU precheck query: no duplicate.
+          if (args?.where?.sku) return null;
+          return {
+            id: SKU_A,
+            productId: 'prod-1',
+            sku: 'FW-BLZ-01-CAT-M',
+            isActive: true,
+            priceOverride: null,
+            compareAtPriceOverride: null,
+          };
         }),
       },
       wishlistItem: {
@@ -816,7 +823,12 @@ describe('Inventory Core: Anti-oversell, Inline Lazy Release, Optimistic Lock & 
           },
         ]),
       },
+      $transaction: async (fn: (tx: PrismaService) => Promise<unknown>) => fn(catalogPrisma as unknown as PrismaService),
     } as unknown as PrismaService;
+    (catalogPrisma as unknown as { inventoryTransaction: unknown; stockReservation: unknown }).inventoryTransaction =
+      (h.prisma as unknown as { inventoryTransaction: unknown }).inventoryTransaction;
+    (catalogPrisma as unknown as { stockReservation: unknown }).stockReservation =
+      (h.prisma as unknown as { stockReservation: unknown }).stockReservation;
 
     const productsService = new ProductsService(
       catalogPrisma,
@@ -1089,14 +1101,17 @@ describe('Admin Inventory & Manual Job Trigger HTTP RBAC + Idempotency (Issue #6
     await request(app.getHttpServer())
       .post('/api/v1/admin/inventory/stock-in')
       .set('Authorization', `Bearer ${orderStaffToken}`)
-      .send({ items: [{ sku_id: SKU_A, qty: 3 }] })
+      .send({ items: [{ sku_id: SKU_A, qty: 3, expected_version: 1 }] })
       .expect(403);
 
     // WAREHOUSE_MANAGER can stock-in (201) & view ledger (200)
     const stockInRes = await request(app.getHttpServer())
       .post('/api/v1/admin/inventory/stock-in')
       .set('Authorization', `Bearer ${whToken}`)
-      .send({ reference_code: 'PN-001', items: [{ sku_id: SKU_A, qty: 3 }] })
+      .send({
+        reference_code: 'PN-001',
+        items: [{ sku_id: SKU_A, qty: 3, expected_version: 1 }],
+      })
       .expect(201);
     expect(stockInRes.body.data.items[0].on_hand_qty).toBe(8);
 
@@ -1143,6 +1158,19 @@ describe('Admin Inventory & Manual Job Trigger HTTP RBAC + Idempotency (Issue #6
     expect(harness.items.get(`${harness.WH_ID}|${SKU_A}`)?.reservedQty).toBe(0);
   });
 
+  it('rejects stock-in when expected_version is missing (AC #6)', async () => {
+    const whToken = makeToken('u-wh', ROLE_CODES.WAREHOUSE_MANAGER);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/inventory/stock-in')
+      .set('Authorization', `Bearer ${whToken}`)
+      .send({
+        reference_code: 'PN-MISSING-VERSION',
+        items: [{ sku_id: SKU_A, qty: 1 }],
+      })
+      .expect(400);
+  });
+
   it('rejects extra non-whitelisted fields with 400 on admin inventory write routes (security_spec.md §6.4)', async () => {
     const whToken = makeToken('u-wh', ROLE_CODES.WAREHOUSE_MANAGER);
     const adminToken = makeToken('u-admin', ROLE_CODES.ADMIN);
@@ -1151,7 +1179,7 @@ describe('Admin Inventory & Manual Job Trigger HTTP RBAC + Idempotency (Issue #6
       .post('/api/v1/admin/inventory/stock-in')
       .set('Authorization', `Bearer ${whToken}`)
       .send({
-        items: [{ sku_id: SKU_A, qty: 1, injected: true }],
+        items: [{ sku_id: SKU_A, qty: 1, expected_version: 1, injected: true }],
       })
       .expect(400);
 

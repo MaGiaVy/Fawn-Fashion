@@ -1107,17 +1107,6 @@ export class ProductsService {
         );
       }
       if (nextSku !== variant.sku) {
-        const hasHistory = this.inventory
-          ? await this.inventory.hasVariantHistory(variantId)
-          : false;
-        if (hasHistory) {
-          throw new BusinessException(
-            'SKU_IMMUTABLE_HAS_HISTORY',
-            'Không thể sửa mã SKU đã phát sinh lịch sử kho hoặc đơn hàng.',
-            HttpStatus.CONFLICT,
-          );
-        }
-
         const dup = await this.prisma.productVariant.findFirst({
           where: { sku: nextSku, deletedAt: null, NOT: { id: variantId } },
         });
@@ -1170,6 +1159,19 @@ export class ProductsService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (nextSku !== variant.sku) {
+        const hasHistory = this.inventory
+          ? await this.inventory.hasVariantHistory(variantId, tx)
+          : false;
+        if (hasHistory) {
+          throw new BusinessException(
+            'SKU_IMMUTABLE_HAS_HISTORY',
+            'Không thể sửa mã SKU đã phát sinh lịch sử kho hoặc đơn hàng.',
+            HttpStatus.CONFLICT,
+          );
+        }
+      }
+
       const v = await tx.productVariant.update({
         where: { id: variantId },
         data: {
@@ -1330,23 +1332,23 @@ export class ProductsService {
     }
 
     const variantIds = (existing.variants ?? []).map((v) => v.id);
-    if (variantIds.length > 0) {
-      const hasHistory = this.inventory
-        ? await this.inventory.hasAnyVariantHistory(variantIds)
-        : false;
-      if (hasHistory) {
-        throw new BusinessException(
-          'SKU_IMMUTABLE_HAS_HISTORY',
-          'Không thể xóa cứng sản phẩm đã phát sinh lịch sử kho hoặc đơn hàng.',
-          HttpStatus.CONFLICT,
-        );
-      }
-    }
 
     // shortcut: also check order_items history when Orders (#8) lands
     await this.prisma.$transaction(async (tx) => {
-      if (variantIds.length > 0 && this.inventory) {
-        await this.inventory.deleteInventoryItemsForVariants(tx, variantIds);
+      if (variantIds.length > 0) {
+        const hasHistory = this.inventory
+          ? await this.inventory.hasAnyVariantHistory(variantIds, tx)
+          : false;
+        if (hasHistory) {
+          throw new BusinessException(
+            'SKU_IMMUTABLE_HAS_HISTORY',
+            'Không thể xóa cứng sản phẩm đã phát sinh lịch sử kho hoặc đơn hàng.',
+            HttpStatus.CONFLICT,
+          );
+        }
+        if (this.inventory) {
+          await this.inventory.deleteInventoryItemsForVariants(tx, variantIds);
+        }
       }
       await tx.productVariant.deleteMany({ where: { productId: id } });
       await tx.product.delete({ where: { id } });

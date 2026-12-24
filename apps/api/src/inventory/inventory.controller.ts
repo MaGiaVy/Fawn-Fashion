@@ -52,10 +52,9 @@ export class StockInItemDto {
   @Max(100_000)
   qty!: number;
 
-  @IsOptional()
   @IsInt()
   @Min(0)
-  expected_version?: number;
+  expected_version!: number;
 }
 
 export class StockInDto {
