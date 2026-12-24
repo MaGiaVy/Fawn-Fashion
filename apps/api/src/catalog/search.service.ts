@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   buildPaginationMeta,
@@ -10,6 +10,8 @@ import {
   normalizeSku,
   sanitizeSearchQuery,
 } from '../common/vietnamese';
+import { InventoryService } from '../inventory/inventory.service';
+import type { VariantAvailability } from '../inventory/inventory.types';
 import { PrismaService } from '../prisma/prisma.service';
 
 export type CatalogSortMode =
@@ -78,7 +80,10 @@ const VALID_SORTS = new Set<CatalogSortMode>([
 
 @Injectable()
 export class SearchService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly inventory?: InventoryService,
+  ) {}
 
   private parseCsvParam(values?: string[]): string[] {
     if (!values || values.length === 0) return [];
@@ -209,8 +214,26 @@ export class SearchService {
     ];
 
     if (query.in_stock_only) {
-      // shortcut: replace with EXISTS (SELECT 1 FROM inventory_items ii WHERE ii.variant_id = pv.id AND ii.available_qty > 0) when Inventory (#6) lands
-      variantConditions.push(Prisma.sql`(pv.is_active = TRUE /* in_stock_only */)`);
+      variantConditions.push(Prisma.sql`EXISTS (
+        SELECT 1
+        FROM inventory_items ii
+        JOIN warehouses wh ON wh.id = ii.warehouse_id
+          AND wh.is_default = TRUE
+          AND wh.is_active = TRUE
+          AND wh.deleted_at IS NULL
+        WHERE ii.variant_id = pv.id
+          AND (
+            ii.on_hand_qty - ii.reserved_qty + COALESCE((
+              SELECT SUM(sr.qty)
+              FROM stock_reservations sr
+              WHERE sr.warehouse_id = ii.warehouse_id
+                AND sr.variant_id = ii.variant_id
+                AND sr.status = 'ACTIVE'::reservation_status_enum
+                AND sr.expires_at IS NOT NULL
+                AND sr.expires_at <= NOW()
+            ), 0)
+          ) > 0
+      )`);
     }
 
     if (minPrice !== undefined) {
@@ -288,26 +311,51 @@ export class SearchService {
 
     const whereSql = Prisma.join(conditions, ' AND ');
 
-    // Deterministic ORDER BY with p.id DESC tie-breaker (BR-SRC-08)
+    // Push out-of-stock products to the bottom using real effective availability (lazy-sweep aware)
+    const inStockRankExpr = Prisma.sql`CASE WHEN EXISTS (
+      SELECT 1
+      FROM product_variants pv_stk
+      JOIN inventory_items ii_stk ON ii_stk.variant_id = pv_stk.id
+      JOIN warehouses wh_stk ON wh_stk.id = ii_stk.warehouse_id
+        AND wh_stk.is_default = TRUE
+        AND wh_stk.is_active = TRUE
+        AND wh_stk.deleted_at IS NULL
+      WHERE pv_stk.product_id = p.id
+        AND pv_stk.deleted_at IS NULL
+        AND pv_stk.is_active = TRUE
+        AND (
+          ii_stk.on_hand_qty - ii_stk.reserved_qty + COALESCE((
+            SELECT SUM(sr_stk.qty)
+            FROM stock_reservations sr_stk
+            WHERE sr_stk.warehouse_id = ii_stk.warehouse_id
+              AND sr_stk.variant_id = ii_stk.variant_id
+              AND sr_stk.status = 'ACTIVE'::reservation_status_enum
+              AND sr_stk.expires_at IS NOT NULL
+              AND sr_stk.expires_at <= NOW()
+          ), 0)
+        ) > 0
+    ) THEN 1 ELSE 0 END`;
+
+    // Deterministic ORDER BY: in-stock first, then requested sort, with p.id DESC tie-breaker (BR-SRC-08)
     let orderBySql: Prisma.Sql;
     switch (sort) {
       case 'price_asc':
-        orderBySql = Prisma.sql`p.min_price ASC, p.id DESC`;
+        orderBySql = Prisma.sql`in_stock_rank DESC, p.min_price ASC, p.id DESC`;
         break;
       case 'price_desc':
-        orderBySql = Prisma.sql`p.min_price DESC, p.id DESC`;
+        orderBySql = Prisma.sql`in_stock_rank DESC, p.min_price DESC, p.id DESC`;
         break;
       case 'best_selling':
-        orderBySql = Prisma.sql`p.total_sold DESC, p.id DESC`;
+        orderBySql = Prisma.sql`in_stock_rank DESC, p.total_sold DESC, p.id DESC`;
         break;
       case 'relevance':
         orderBySql = qNorm
-          ? Prisma.sql`relevance_score DESC, p.created_at DESC, p.id DESC`
-          : Prisma.sql`p.created_at DESC, p.id DESC`;
+          ? Prisma.sql`in_stock_rank DESC, relevance_score DESC, p.created_at DESC, p.id DESC`
+          : Prisma.sql`in_stock_rank DESC, p.created_at DESC, p.id DESC`;
         break;
       case 'newest':
       default:
-        orderBySql = Prisma.sql`p.created_at DESC, p.id DESC`;
+        orderBySql = Prisma.sql`in_stock_rank DESC, p.created_at DESC, p.id DESC`;
         break;
     }
 
@@ -323,8 +371,8 @@ export class SearchService {
           LEFT JOIN brands b ON b.id = p.brand_id
           WHERE ${whereSql}
         `,
-        this.prisma.$queryRaw<Array<{ id: string; relevance_score: number }>>`
-          SELECT p.id, ${relevanceExpr} AS relevance_score
+        this.prisma.$queryRaw<Array<{ id: string; relevance_score: number; in_stock_rank: number }>>`
+          SELECT p.id, ${relevanceExpr} AS relevance_score, ${inStockRankExpr} AS in_stock_rank
           FROM products p
           JOIN categories c ON c.id = p.category_id
           LEFT JOIN brands b ON b.id = p.brand_id
@@ -424,6 +472,11 @@ export class SearchService {
     });
 
     const byId = new Map(products.map((p) => [p.id, p]));
+    const inStockRankById = new Map(idRows.map((r) => [r.id, r.in_stock_rank]));
+    const allVariantIds = products.flatMap((p) => p.variants.map((v) => v.id));
+    const availabilityMap = this.inventory
+      ? await this.inventory.getAvailabilityMap(allVariantIds)
+      : new Map<string, VariantAvailability>();
     const singleFilteredColor = colors.length === 1 ? colors[0] : null;
 
     const items = orderedIds
@@ -484,7 +537,9 @@ export class SearchService {
           discount_percent: discountPercent,
           avg_rating: Number(p.avgRating),
           review_count: p.reviewCount,
-          in_stock: p.variants.length > 0,
+          in_stock: this.inventory
+            ? p.variants.some((v) => (availabilityMap.get(v.id)?.availableQty ?? 0) > 0)
+            : (inStockRankById.get(p.id) ?? 0) > 0,
           available_colors: Array.from(availableColorsMap.values()).map((c) => ({
             slug: c.slug,
             name: c.name,

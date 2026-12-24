@@ -66,10 +66,11 @@ model User {
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt        DateTime? @map("deleted_at") @db.Timestamptz
 
-  sessions      UserSession[]
-  userRoles     UserRole[]     @relation("UserAssignedRoles")
-  assignedRoles UserRole[]     @relation("UserRoleAssigner")
-  wishlistItems WishlistItem[]
+  sessions              UserSession[]
+  userRoles             UserRole[]             @relation("UserAssignedRoles")
+  assignedRoles         UserRole[]             @relation("UserRoleAssigner")
+  wishlistItems         WishlistItem[]
+  inventoryTransactions InventoryTransaction[]
 
   @@index([status, createdAt(sort: Desc)], map: "idx_users_status_created")
   @@map("users")
@@ -294,8 +295,11 @@ model ProductVariant {
   updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz
   deletedAt              DateTime? @map("deleted_at") @db.Timestamptz
 
-  product         Product                 @relation(fields: [productId], references: [id], onDelete: Restrict)
-  attributeValues VariantAttributeValue[]
+  product               Product                 @relation(fields: [productId], references: [id], onDelete: Restrict)
+  attributeValues       VariantAttributeValue[]
+  inventoryItems        InventoryItem[]
+  stockReservations     StockReservation[]
+  inventoryTransactions InventoryTransaction[]
 
   @@index([productId, isActive], map: "idx_product_variants_product_active")
   @@map("product_variants")
@@ -347,4 +351,108 @@ model WishlistItem {
   @@id([userId, productId])
   @@index([userId, createdAt(sort: Desc)], map: "idx_wishlist_user_created")
   @@map("wishlist_items")
+}
+
+// =============================================================================
+// GROUP 3: INVENTORY & WAREHOUSE (warehouses, inventory_items,
+//          stock_reservations, inventory_transactions)
+// Spec: docs/database_spec.md (§3.1–§3.4), docs/srs/03-inventory.md, Issue #6
+// =============================================================================
+
+enum ReservationStatus {
+  ACTIVE
+  CONFIRMED
+  EXPIRED
+  RELEASED
+  FULFILLED
+
+  @@map("reservation_status_enum")
+}
+
+model Warehouse {
+  id            String    @id @db.Uuid
+  code          String    @db.VarChar(30)
+  name          String    @db.VarChar(150)
+  contactName   String    @map("contact_name") @db.VarChar(120)
+  contactPhone  String    @map("contact_phone") @db.VarChar(20)
+  provinceId    Int       @map("province_id")
+  districtId    Int?      @map("district_id")
+  wardCode      String    @map("ward_code") @db.VarChar(20)
+  streetAddress String    @map("street_address") @db.VarChar(255)
+  isDefault     Boolean   @default(false) @map("is_default")
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz
+
+  inventoryItems        InventoryItem[]
+  stockReservations     StockReservation[]
+  inventoryTransactions InventoryTransaction[]
+
+  @@map("warehouses")
+}
+
+model InventoryItem {
+  id                String   @id @db.Uuid
+  warehouseId       String   @map("warehouse_id") @db.Uuid
+  variantId         String   @map("variant_id") @db.Uuid
+  onHandQty         Int      @default(0) @map("on_hand_qty")
+  reservedQty       Int      @default(0) @map("reserved_qty")
+  availableQty      Int      @default(dbgenerated("(on_hand_qty - reserved_qty)")) @map("available_qty")
+  soldQty           Int      @default(0) @map("sold_qty")
+  lowStockThreshold Int      @default(5) @map("low_stock_threshold")
+  lowStockAlertSent Boolean  @default(false) @map("low_stock_alert_sent")
+  version           Int      @default(0)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  warehouse Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@unique([warehouseId, variantId], map: "uq_inventory_wh_variant")
+  @@map("inventory_items")
+}
+
+model StockReservation {
+  id          String            @id @db.Uuid
+  orderId     String            @map("order_id") @db.Uuid
+  warehouseId String            @map("warehouse_id") @db.Uuid
+  variantId   String            @map("variant_id") @db.Uuid
+  qty         Int
+  status      ReservationStatus @default(ACTIVE)
+  expiresAt   DateTime?         @map("expires_at") @db.Timestamptz
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  warehouse Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, variantId], map: "uq_stock_res_order_variant")
+  @@map("stock_reservations")
+}
+
+model InventoryTransaction {
+  id             BigInt   @id @default(autoincrement())
+  warehouseId    String   @map("warehouse_id") @db.Uuid
+  variantId      String   @map("variant_id") @db.Uuid
+  type           String   @db.VarChar(30)
+  qtyChange      Int      @map("qty_change")
+  onHandBefore   Int      @map("on_hand_before")
+  onHandAfter    Int      @map("on_hand_after")
+  reservedBefore Int      @map("reserved_before")
+  reservedAfter  Int      @map("reserved_after")
+  referenceType  String?  @map("reference_type") @db.VarChar(30)
+  referenceId    String?  @map("reference_id") @db.Uuid
+  referenceCode  String?  @map("reference_code") @db.VarChar(64)
+  reasonCode     String?  @map("reason_code") @db.VarChar(30)
+  note           String?  @db.VarChar(500)
+  actorId        String?  @map("actor_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  warehouse Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  actor     User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([warehouseId, variantId, createdAt(sort: Desc)], map: "idx_inv_tx_wh_variant_created")
+  @@index([type, createdAt(sort: Desc)], map: "idx_inv_tx_type_created")
+  @@map("inventory_transactions")
 }

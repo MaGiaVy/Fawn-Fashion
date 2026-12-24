@@ -15,6 +15,7 @@ const prisma = new PrismaClient();
 
 // Deterministic UUIDs so seed is idempotent across re-runs
 const IDS = {
+  warehouseDefault: '01950000-0000-7000-8000-000000000099',
   catRootWear: '01950000-0000-7000-8000-000000000001',
   catBlazer: '01950000-0000-7000-8000-000000000002',
   catBottom: '01950000-0000-7000-8000-000000000003',
@@ -509,7 +510,71 @@ async function main() {
     }
   }
 
-  console.log('Seeded Fawn catalog (categories, attributes, brands, size guides, 6 products across all 3 variant shapes).');
+  // 5. Default Warehouse + Initial Inventory Items & STOCK_IN ledger (Issue #6)
+  await prisma.warehouse.upsert({
+    where: { id: IDS.warehouseDefault },
+    update: { isDefault: true, isActive: true },
+    create: {
+      id: IDS.warehouseDefault,
+      code: 'WH-HCM-01',
+      name: 'Kho Trung Tâm TP.HCM — Fawn Atelier',
+      contactName: 'Quản lý kho Fawn',
+      contactPhone: '0901234568',
+      provinceId: 202,
+      districtId: 1442,
+      wardCode: '20101',
+      streetAddress: '48 Đồng Khởi, Phường Bến Nghé, TP. Hồ Chí Minh',
+      isDefault: true,
+      isActive: true,
+    },
+  });
+
+  const allVariants = await prisma.productVariant.findMany({
+    where: { deletedAt: null },
+    select: { id: true, sku: true },
+  });
+  for (const v of allVariants) {
+    const existingInv = await prisma.inventoryItem.findUnique({
+      where: {
+        warehouseId_variantId: {
+          warehouseId: IDS.warehouseDefault,
+          variantId: v.id,
+        },
+      },
+    });
+    if (!existingInv) {
+      const initialQty = 15;
+      await prisma.inventoryItem.create({
+        data: {
+          id: `01950000-0000-7000-a000-${v.id.slice(-12)}`,
+          warehouseId: IDS.warehouseDefault,
+          variantId: v.id,
+          onHandQty: initialQty,
+          reservedQty: 0,
+          soldQty: 0,
+          lowStockThreshold: 5,
+          version: 1,
+        },
+      });
+      await prisma.inventoryTransaction.create({
+        data: {
+          warehouseId: IDS.warehouseDefault,
+          variantId: v.id,
+          type: 'STOCK_IN',
+          qtyChange: initialQty,
+          onHandBefore: 0,
+          onHandAfter: initialQty,
+          reservedBefore: 0,
+          reservedAfter: 0,
+          referenceType: 'PURCHASE_RECEIPT',
+          referenceCode: 'PN-SEED-2026-001',
+          note: `Khởi tạo tồn kho mẫu cho ${v.sku}`,
+        },
+      });
+    }
+  }
+
+  console.log('Seeded Fawn catalog, RBAC & default warehouse inventory.');
 }
 
 main()

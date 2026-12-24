@@ -1,5 +1,6 @@
 import { MockEmailAdapter } from '../src/email/mock-email.adapter';
 import { HealthController } from '../src/health/health.controller';
+import { InventoryService } from '../src/inventory/inventory.service';
 import { PostgresJobQueueService } from '../src/job-queue/postgres-job-queue.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 
@@ -91,5 +92,65 @@ describeIfDb('PostgreSQL integration (health, extensions, job_queue)', () => {
     expect(updated.status).toBe('RETRY_WAITING');
     expect(updated.lockedAt).toBeNull();
     expect(updated.lockedBy).toBeNull();
+  });
+
+  it('enforces inventory CHECK constraints, append-only ledger trigger, and real concurrent reserveStock', async () => {
+    const inventory = new InventoryService(prisma);
+    const defaultWh = await prisma.warehouse.findFirst({ where: { isDefault: true, deletedAt: null } });
+    const variant = await prisma.productVariant.findFirst({ where: { deletedAt: null } });
+    if (!defaultWh || !variant) return;
+
+    await prisma.stockReservation.deleteMany({ where: { variantId: variant.id } });
+    await prisma.inventoryItem.upsert({
+      where: { warehouseId_variantId: { warehouseId: defaultWh.id, variantId: variant.id } },
+      update: { onHandQty: 1, reservedQty: 0, version: 1 },
+      create: {
+        id: '01950000-0000-7000-a999-000000000001',
+        warehouseId: defaultWh.id,
+        variantId: variant.id,
+        onHandQty: 1,
+        reservedQty: 0,
+        version: 1,
+      },
+    });
+
+    // Real PostgreSQL CHECK constraint blocks reserved_qty > on_hand_qty
+    await expect(
+      prisma.$executeRaw`
+        UPDATE inventory_items
+        SET reserved_qty = 2
+        WHERE warehouse_id = ${defaultWh.id}::uuid AND variant_id = ${variant.id}::uuid
+      `,
+    ).rejects.toThrow();
+
+    // Real PostgreSQL concurrency: 2 concurrent reserveStock calls for last item
+    const results = await Promise.allSettled([
+      inventory.reserveStock({
+        orderId: '01950000-0000-7000-c000-000000000001',
+        mode: 'ONLINE',
+        items: [{ variantId: variant.id, qty: 1 }],
+      }),
+      inventory.reserveStock({
+        orderId: '01950000-0000-7000-c000-000000000002',
+        mode: 'ONLINE',
+        items: [{ variantId: variant.id, qty: 1 }],
+      }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+
+    // Append-only trigger blocks UPDATE/DELETE on inventory_transactions
+    const latestTx = await prisma.inventoryTransaction.findFirst({
+      where: { variantId: variant.id },
+      orderBy: { id: 'desc' },
+    });
+    if (latestTx) {
+      await expect(
+        prisma.$executeRaw`UPDATE inventory_transactions SET note = 'tampered' WHERE id = ${latestTx.id}`,
+      ).rejects.toThrow();
+      await expect(
+        prisma.$executeRaw`DELETE FROM inventory_transactions WHERE id = ${latestTx.id}`,
+      ).rejects.toThrow();
+    }
   });
 });

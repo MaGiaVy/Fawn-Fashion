@@ -1,4 +1,4 @@
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   buildPaginationMeta,
@@ -12,6 +12,8 @@ import {
   normalizeSku,
   toSlug,
 } from '../common/vietnamese';
+import { InventoryService } from '../inventory/inventory.service';
+import type { VariantAvailability } from '../inventory/inventory.types';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   STORAGE_PROVIDER,
@@ -103,6 +105,7 @@ export class ProductsService {
     private readonly prisma: PrismaService,
     private readonly categories: CategoriesService,
     @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider,
+    @Optional() private readonly inventory?: InventoryService,
   ) {}
 
   private validatePricePair(
@@ -211,6 +214,7 @@ export class ProductsService {
     },
     basePrice: bigint,
     baseCompareAtPrice: bigint | null,
+    availability?: VariantAvailability,
   ) {
     const effectivePrice = Number(variant.priceOverride ?? basePrice);
     const compareAt =
@@ -219,8 +223,9 @@ export class ProductsService {
         : baseCompareAtPrice !== null
           ? Number(baseCompareAtPrice)
           : null;
-    // shortcut: wire real on_hand_qty/reserved_qty from inventory_items when Inventory (#6) lands
-    const availableQty = variant.isActive ? 10 : 0;
+    const onHandQty = availability?.onHandQty ?? 0;
+    const reservedQty = availability?.reservedQty ?? 0;
+    const availableQty = variant.isActive ? (availability?.availableQty ?? 0) : 0;
 
     return {
       id: variant.id,
@@ -239,8 +244,8 @@ export class ProductsService {
       is_active: variant.isActive,
       available_qty: availableQty,
       inventory: {
-        on_hand_qty: availableQty,
-        reserved_qty: 0,
+        on_hand_qty: onHandQty,
+        reserved_qty: reservedQty,
         available_qty: availableQty,
       },
       attributes: (variant.attributeValues ?? []).map((link) => ({
@@ -298,9 +303,19 @@ export class ProductsService {
       );
     }
 
-    const breadcrumb = await this.buildCategoryBreadcrumb(product.categoryId);
+    const [breadcrumb, availabilityMap] = await Promise.all([
+      this.buildCategoryBreadcrumb(product.categoryId),
+      this.inventory
+        ? this.inventory.getAvailabilityMap(product.variants.map((v) => v.id))
+        : Promise.resolve(new Map<string, VariantAvailability>()),
+    ]);
     const serializedVariants = product.variants.map((v) =>
-      this.serializeVariant(v, product.basePrice, product.baseCompareAtPrice),
+      this.serializeVariant(
+        v,
+        product.basePrice,
+        product.baseCompareAtPrice,
+        availabilityMap.get(v.id),
+      ),
     );
 
     // Derive distinct color & size options in sort_order for PDP selectors
@@ -478,6 +493,10 @@ export class ProductsService {
       );
     }
 
+    const availabilityMap = this.inventory
+      ? await this.inventory.getAvailabilityMap(product.variants.map((v) => v.id))
+      : new Map<string, VariantAvailability>();
+
     return {
       id: product.id,
       style_code: product.styleCode,
@@ -513,7 +532,12 @@ export class ProductsService {
         is_embedding_indexed: img.isEmbeddingIndexed,
       })),
       variants: product.variants.map((v) =>
-        this.serializeVariant(v, product.basePrice, product.baseCompareAtPrice),
+        this.serializeVariant(
+          v,
+          product.basePrice,
+          product.baseCompareAtPrice,
+          availabilityMap.get(v.id),
+        ),
       ),
     };
   }
@@ -784,6 +808,7 @@ export class ProductsService {
               : {}),
           },
         });
+        await this.inventory?.ensureInventoryItem(tx, v.id);
       }
 
       return tx.product.findUniqueOrThrow({
@@ -1041,6 +1066,7 @@ export class ProductsService {
           attributeValues: { include: { attributeValue: { include: { attribute: true } } } },
         },
       });
+      await this.inventory?.ensureInventoryItem(tx, variantId);
       await this.refreshProductDerivedFields(tx, productId);
       return v;
     });
@@ -1081,6 +1107,17 @@ export class ProductsService {
         );
       }
       if (nextSku !== variant.sku) {
+        const hasHistory = this.inventory
+          ? await this.inventory.hasVariantHistory(variantId)
+          : ((await this.prisma.inventoryTransaction?.count({ where: { variantId } })) ?? 0) > 0;
+        if (hasHistory) {
+          throw new BusinessException(
+            'SKU_IMMUTABLE_HAS_HISTORY',
+            'Không thể sửa mã SKU đã phát sinh lịch sử kho hoặc đơn hàng.',
+            HttpStatus.CONFLICT,
+          );
+        }
+
         const dup = await this.prisma.productVariant.findFirst({
           where: { sku: nextSku, deletedAt: null, NOT: { id: variantId } },
         });
@@ -1163,7 +1200,16 @@ export class ProductsService {
       return v;
     });
 
-    return this.serializeVariant(updated, product.basePrice, product.baseCompareAtPrice);
+    const availabilityMap = this.inventory
+      ? await this.inventory.getAvailabilityMap([updated.id])
+      : new Map<string, VariantAvailability>();
+
+    return this.serializeVariant(
+      updated,
+      product.basePrice,
+      product.baseCompareAtPrice,
+      availabilityMap.get(updated.id),
+    );
   }
 
   async attachImage(productId: string, input: AttachProductImageInput) {
@@ -1273,6 +1319,7 @@ export class ProductsService {
   async softDeleteProduct(id: string) {
     const existing = await this.prisma.product.findFirst({
       where: { id, deletedAt: null },
+      include: { variants: { select: { id: true } } },
     });
     if (!existing) {
       throw new BusinessException(
@@ -1282,8 +1329,27 @@ export class ProductsService {
       );
     }
 
-    // shortcut: check Order/inventory_transactions history in #6/#8
+    const variantIds = (existing.variants ?? []).map((v) => v.id);
+    if (variantIds.length > 0) {
+      const hasHistory = this.inventory
+        ? await this.inventory.hasAnyVariantHistory(variantIds)
+        : ((await this.prisma.inventoryTransaction?.count({
+            where: { variantId: { in: variantIds } },
+          })) ?? 0) > 0;
+      if (hasHistory) {
+        throw new BusinessException(
+          'SKU_IMMUTABLE_HAS_HISTORY',
+          'Không thể xóa cứng sản phẩm đã phát sinh lịch sử kho hoặc đơn hàng.',
+          HttpStatus.CONFLICT,
+        );
+      }
+    }
+
+    // shortcut: also check order_items history when Orders (#8) lands
     await this.prisma.$transaction(async (tx) => {
+      if (variantIds.length > 0) {
+        await tx.inventoryItem?.deleteMany({ where: { variantId: { in: variantIds } } });
+      }
       await tx.productVariant.deleteMany({ where: { productId: id } });
       await tx.product.delete({ where: { id } });
     });

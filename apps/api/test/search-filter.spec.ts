@@ -101,8 +101,10 @@ describe('Search & Filter (Vietnamese accent-insensitive, validation, stable pag
 
       const joined = capturedSqls.join('\n');
       expect(joined).toContain('p.id DESC');
+      expect(joined).toContain('in_stock_rank DESC');
       expect(joined).toContain('EXISTS (SELECT 1 FROM product_variants pv');
-      expect(joined).toContain('in_stock_only');
+      expect(joined).toContain('FROM inventory_items ii');
+      expect(joined).toContain('FROM stock_reservations sr');
       expect(joined).toContain('similarity(p.search_text');
       expect(joined).toContain("to_tsvector('simple', p.search_text)");
       // Full-result-set facets SQL (not single-page aggregation)

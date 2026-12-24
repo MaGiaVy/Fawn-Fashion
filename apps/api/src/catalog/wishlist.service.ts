@@ -1,16 +1,21 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import {
   buildPaginationMeta,
   BusinessException,
   type PaginationMeta,
 } from '../common/api-response';
+import { InventoryService } from '../inventory/inventory.service';
+import type { VariantAvailability } from '../inventory/inventory.types';
 import { PrismaService } from '../prisma/prisma.service';
 
 const MAX_WISHLIST_ITEMS = 200; // BR-01-11
 
 @Injectable()
 export class WishlistService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly inventory?: InventoryService,
+  ) {}
 
   async list(
     userId: string,
@@ -44,6 +49,11 @@ export class WishlistService {
       }),
     ]);
 
+    const allVariantIds = rows.flatMap((row) => row.product.variants.map((v) => v.id));
+    const availabilityMap = this.inventory
+      ? await this.inventory.getAvailabilityMap(allVariantIds)
+      : new Map<string, VariantAvailability>();
+
     const items = rows.map((row) => ({
       product_id: row.productId,
       added_at: row.createdAt.toISOString(),
@@ -58,7 +68,9 @@ export class WishlistService {
           ? Number(row.product.baseCompareAtPrice)
           : null,
         primary_image_url: row.product.images[0]?.imageUrl ?? null,
-        in_stock: row.product.status === 'ACTIVE' && row.product.variants.length > 0,
+        in_stock:
+          row.product.status === 'ACTIVE' &&
+          row.product.variants.some((v) => (availabilityMap.get(v.id)?.availableQty ?? 0) > 0),
       },
     }));
 

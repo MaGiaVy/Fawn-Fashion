@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { InventoryModule } from '../inventory/inventory.module';
 import { StorageModule } from '../storage/storage.module';
 import {
   AdminAttributesController,
@@ -24,7 +25,7 @@ import { WishlistController } from './wishlist.controller';
 import { WishlistService } from './wishlist.service';
 
 @Module({
-  imports: [StorageModule],
+  imports: [StorageModule, InventoryModule],
   controllers: [
     PublicCategoriesController,
     AdminCategoriesController,
