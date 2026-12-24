@@ -21,7 +21,8 @@ import {
   AdminWarehousesController,
 } from '../src/inventory/inventory.controller';
 import { InventoryService } from '../src/inventory/inventory.service';
-import { JOB_QUEUE } from '../src/job-queue/job-queue.interface';
+import { LOW_STOCK_ALERT_JOB_TYPE } from '../src/inventory/inventory.types';
+import { JOB_QUEUE, type JobQueue } from '../src/job-queue/job-queue.interface';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { CloudinaryStorageAdapter } from '../src/storage/cloudinary-storage.adapter';
 
@@ -228,6 +229,9 @@ function createInventoryHarness() {
       if (!row || row.reservedQty < qty) return [];
       row.reservedQty -= qty;
       row.version += 1;
+      if (row.onHandQty - row.reservedQty > row.lowStockThreshold) {
+        row.lowStockAlertSent = false;
+      }
       row.updatedAt = new Date();
       assertCheckConstraint(row);
       return [toUpdatedRow(row)];
@@ -248,6 +252,9 @@ function createInventoryHarness() {
       if (row.onHandQty + delta < row.reservedQty) return [];
       row.onHandQty += delta;
       row.version += 1;
+      if (row.onHandQty - row.reservedQty > row.lowStockThreshold) {
+        row.lowStockAlertSent = false;
+      }
       row.updatedAt = new Date();
       assertCheckConstraint(row);
       return [toUpdatedRow(row)];
@@ -268,12 +275,71 @@ function createInventoryHarness() {
       if (hasVersion && row.version !== expectedVersion) return [];
       row.onHandQty += qty;
       row.version += 1;
+      if (row.onHandQty - row.reservedQty > row.lowStockThreshold) {
+        row.lowStockAlertSent = false;
+      }
       row.updatedAt = new Date();
       assertCheckConstraint(row);
       return [toUpdatedRow(row)];
     }
 
-    // 7. Shared availability query (getAvailabilityMap)
+    // 7. SQL-filtered & paginated listLowStock (WITH eff AS ...)
+    if (sql.includes('WITH eff AS') && sql.includes('<= low_stock_threshold')) {
+      const now = Date.now();
+      const warehouseId = values[0] as string;
+      const lowRows = Array.from(items.values())
+        .filter((row) => row.warehouseId === warehouseId)
+        .map((row) => {
+          const expiredQty = reservations
+            .filter(
+              (r) =>
+                r.warehouseId === row.warehouseId &&
+                r.variantId === row.variantId &&
+                r.status === 'ACTIVE' &&
+                r.expiresAt !== null &&
+                r.expiresAt.getTime() <= now,
+            )
+            .reduce((sum, r) => sum + r.qty, 0);
+          const effectiveReserved = Math.max(0, row.reservedQty - expiredQty);
+          const effectiveAvailable = Math.min(row.onHandQty, row.onHandQty - row.reservedQty + expiredQty);
+          return { row, effectiveReserved, effectiveAvailable };
+        })
+        .filter((x) => x.effectiveAvailable <= x.row.lowStockThreshold)
+        .sort(
+          (a, b) =>
+            a.effectiveAvailable - b.effectiveAvailable ||
+            b.row.updatedAt.getTime() - a.row.updatedAt.getTime() ||
+            b.row.id.localeCompare(a.row.id),
+        );
+
+      if (sql.includes('COUNT(*)::bigint AS total')) {
+        return [{ total: BigInt(lowRows.length) }];
+      }
+
+      const limit = Number(values[1] ?? 20);
+      const offset = Number(values[2] ?? 0);
+      return lowRows.slice(offset, offset + limit).map(({ row, effectiveReserved, effectiveAvailable }) => ({
+        id: row.id,
+        warehouse_id: row.warehouseId,
+        variant_id: row.variantId,
+        sku: row.sku,
+        variant_label: 'Cát Sa Mạc / M',
+        is_active: true,
+        product_id: 'p-1',
+        product_name: 'Blazer Dạ Cát',
+        product_slug: 'blazer-da-cat',
+        product_style_code: 'FW-BLZ-01',
+        on_hand_qty: row.onHandQty,
+        effective_reserved_qty: effectiveReserved,
+        effective_available_qty: effectiveAvailable,
+        sold_qty: row.soldQty,
+        low_stock_threshold: row.lowStockThreshold,
+        version: row.version,
+        updated_at: row.updatedAt,
+      }));
+    }
+
+    // 8. Shared availability query (getAvailabilityMap)
     if (sql.includes('FROM inventory_items ii') && sql.includes('expired_qty')) {
       const now = Date.now();
       const variantIds = new Set(values.filter((v) => typeof v === 'string') as string[]);
@@ -362,6 +428,15 @@ function createInventoryHarness() {
           seedVariant(where.warehouseId_variantId.variantId, 'AUTO', 0, 0, 0);
         }
         return items.get(key);
+      }),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: Partial<InvRow> }) => {
+        for (const row of items.values()) {
+          if (row.id === where.id) {
+            Object.assign(row, data);
+            return row;
+          }
+        }
+        throw new Error(`InventoryItem ${where.id} not found`);
       }),
       findUnique: jest.fn(async ({ where }: { where: { warehouseId_variantId: { warehouseId: string; variantId: string } } }) => {
         const row = items.get(
@@ -776,6 +851,116 @@ describe('Inventory Core: Anti-oversell, Inline Lazy Release, Optimistic Lock & 
     expect(wlItems.find((i) => i.product_id === 'prod-in-stock')?.product.in_stock).toBe(true);
     expect(wlItems.find((i) => i.product_id === 'prod-out-of-stock')?.product.in_stock).toBe(false);
   });
+
+  it('adjustStock runs Inline Lazy Release on expired 15-min holds before checking reserved_qty (SRS §3.1A)', async () => {
+    const h = createInventoryHarness();
+    // on_hand=5, reserved=3 (2 expired, 1 active), version=10
+    h.seedVariant(SKU_A, 'ATB01-DEN-M', 5, 3, 10);
+    h.reservations.push(
+      {
+        id: 'res-exp-adj',
+        orderId: '01950000-0000-7000-b000-000000000021',
+        warehouseId: h.WH_ID,
+        variantId: SKU_A,
+        qty: 2,
+        status: 'ACTIVE',
+        expiresAt: new Date(Date.now() - 120_000),
+      },
+      {
+        id: 'res-live-adj',
+        orderId: '01950000-0000-7000-b000-000000000022',
+        warehouseId: h.WH_ID,
+        variantId: SKU_A,
+        qty: 1,
+        status: 'ACTIVE',
+        expiresAt: new Date(Date.now() + 600_000),
+      },
+    );
+
+    const service = new InventoryService(h.prisma);
+
+    // Without lazy release, delta=-3 (5-3=2 < 3) would falsely throw INVENTORY_BELOW_RESERVED.
+    // With lazy release, expired qty=2 is released first -> reserved=1, so on_hand=2 >= 1 succeeds!
+    const res = await service.adjustStock(
+      {
+        sku_id: SKU_A,
+        delta_qty: -3,
+        reason_code: 'DAMAGED',
+        note: 'Hỏng 3 sản phẩm do ẩm kho khu B.',
+        expected_version: 10,
+      },
+      'actor-wh',
+    );
+
+    expect(res.on_hand_qty).toBe(2);
+    expect(res.reserved_qty).toBe(1);
+    expect(res.available_qty).toBe(1);
+    expect(h.reservations.find((r) => r.id === 'res-exp-adj')?.status).toBe('EXPIRED');
+    expect(h.transactions.map((t) => t.type)).toEqual(['RELEASE_EXPIRED', 'ADJUSTMENT']);
+  });
+
+  it('listLowStock filters and paginates directly in SQL without a 100-SKU cap', async () => {
+    const h = createInventoryHarness();
+    // Seed 110 healthy SKUs (available = 20) + 15 low-stock SKUs (available = 2 <= threshold 5)
+    for (let i = 1; i <= 110; i++) {
+      const id = `01950000-0000-7000-9100-${String(i).padStart(12, '0')}`;
+      h.seedVariant(id, `HEALTHY-${i}`, 20, 0, 1);
+    }
+    for (let i = 1; i <= 15; i++) {
+      const id = `01950000-0000-7000-9200-${String(i).padStart(12, '0')}`;
+      h.seedVariant(id, `LOW-${i}`, 2, 0, 1);
+    }
+
+    const service = new InventoryService(h.prisma);
+    const page1 = await service.listLowStock(1, 10);
+    const page2 = await service.listLowStock(2, 10);
+
+    expect(page1.meta.total_items).toBe(15);
+    expect(page1.items).toHaveLength(10);
+    expect(page2.items).toHaveLength(5);
+    expect(page2.items.every((item) => item.stock_status === 'LOW_STOCK')).toBe(true);
+  });
+
+  it('sets low_stock_alert_sent=true and enqueues low-stock notification once when crossing threshold (FR-INV-11)', async () => {
+    const h = createInventoryHarness();
+    h.seedVariant(SKU_A, 'ATB01-DEN-M', 6, 0, 1); // threshold = 5
+    const enqueueMock = jest.fn().mockResolvedValue({ id: 'job-1' });
+    const mockQueue: JobQueue = {
+      enqueue: enqueueMock,
+      registerHandler: jest.fn(),
+      reclaimStaleJobs: jest.fn().mockResolvedValue(0),
+      runOnce: jest.fn().mockResolvedValue(0),
+    };
+
+    const service = new InventoryService(h.prisma, mockQueue);
+
+    // Reserve 1 -> available drops 6 -> 5 (<= threshold 5) -> enqueues alert once & sets flag
+    await service.reserveStock({
+      orderId: '01950000-0000-7000-b000-000000000031',
+      mode: 'ONLINE',
+      items: [{ variantId: SKU_A, qty: 1 }],
+    });
+    expect(h.items.get(`${h.WH_ID}|${SKU_A}`)?.lowStockAlertSent).toBe(true);
+    expect(enqueueMock).toHaveBeenCalledTimes(1);
+    expect(enqueueMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jobType: LOW_STOCK_ALERT_JOB_TYPE,
+        payload: expect.objectContaining({
+          variant_id: SKU_A,
+          available_qty: 5,
+          low_stock_threshold: 5,
+        }),
+      }),
+    );
+
+    // Reserve another 1 -> available drops 5 -> 4, flag already true -> does NOT spam enqueue
+    await service.reserveStock({
+      orderId: '01950000-0000-7000-b000-000000000032',
+      mode: 'ONLINE',
+      items: [{ variantId: SKU_A, qty: 1 }],
+    });
+    expect(enqueueMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Admin Inventory & Manual Job Trigger HTTP RBAC + Idempotency (Issue #6)', () => {
@@ -870,7 +1055,13 @@ describe('Admin Inventory & Manual Job Trigger HTTP RBAC + Idempotency (Issue #6
     app = moduleRef.createNestApplication<NestExpressApplication>();
     app.setGlobalPrefix('api');
     app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
-    app.useGlobalPipes(new ValidationPipe({ transform: true }));
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
     await app.init();
   });
 
@@ -950,5 +1141,47 @@ describe('Admin Inventory & Manual Job Trigger HTTP RBAC + Idempotency (Issue #6
       released_qty_total: 0,
     });
     expect(harness.items.get(`${harness.WH_ID}|${SKU_A}`)?.reservedQty).toBe(0);
+  });
+
+  it('rejects extra non-whitelisted fields with 400 on admin inventory write routes (security_spec.md §6.4)', async () => {
+    const whToken = makeToken('u-wh', ROLE_CODES.WAREHOUSE_MANAGER);
+    const adminToken = makeToken('u-admin', ROLE_CODES.ADMIN);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/inventory/stock-in')
+      .set('Authorization', `Bearer ${whToken}`)
+      .send({
+        items: [{ sku_id: SKU_A, qty: 1, injected: true }],
+      })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/inventory/adjustments')
+      .set('Authorization', `Bearer ${whToken}`)
+      .send({
+        sku_id: SKU_A,
+        delta_qty: -1,
+        reason_code: 'DAMAGED',
+        note: 'Kiểm thử chặn trường thừa DTO',
+        expected_version: 1,
+        role: 'SUPER_ADMIN',
+      })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/admin/inventory/inv-${SKU_A}/threshold`)
+      .set('Authorization', `Bearer ${whToken}`)
+      .send({
+        low_stock_threshold: 5,
+        expected_version: 1,
+        extra_field: 'nope',
+      })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/jobs/run-due')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ batch_limit: 50, unexpected: 123 })
+      .expect(400);
   });
 });

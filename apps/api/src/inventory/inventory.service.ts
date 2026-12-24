@@ -1,4 +1,11 @@
-import { HttpStatus, Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import {
+  HttpStatus,
+  Inject,
+  Injectable,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   buildPaginationMeta,
@@ -12,6 +19,7 @@ import {
   ADJUSTMENT_REASON_CODES,
   computeStockStatus,
   INVENTORY_TX_TYPES,
+  LOW_STOCK_ALERT_JOB_TYPE,
   RESERVATION_EXPIRY_JOB_TYPE,
   RESERVATION_TTL_MS,
   type AdjustStockInput,
@@ -55,13 +63,44 @@ interface AvailabilityQueryRow {
   expired_qty: bigint | number;
 }
 
+interface LowStockQueryRow {
+  id: string;
+  warehouse_id: string;
+  variant_id: string;
+  sku: string;
+  variant_label: string;
+  is_active: boolean;
+  product_id: string;
+  product_name: string;
+  product_slug: string;
+  product_style_code: string;
+  on_hand_qty: number;
+  effective_reserved_qty: number;
+  effective_available_qty: number;
+  sold_qty: number;
+  low_stock_threshold: number;
+  version: number;
+  updated_at: Date;
+}
+
+interface PendingLowStockAlert {
+  warehouseId: string;
+  variantId: string;
+  availableQty: number;
+  lowStockThreshold: number;
+}
+
 const MAX_STOCK_QTY = 100_000;
 const MAX_THRESHOLD = 10_000;
+const SWEEP_INTERVAL_MS = 60_000;
 const ADJUSTMENT_REASON_SET = new Set<string>(ADJUSTMENT_REASON_CODES);
 const TX_TYPE_SET = new Set<string>(INVENTORY_TX_TYPES);
 
 @Injectable()
-export class InventoryService implements OnModuleInit {
+export class InventoryService implements OnModuleInit, OnModuleDestroy {
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private isSweeping = false;
+
   constructor(
     private readonly prisma: PrismaService,
     @Optional() @Inject(JOB_QUEUE) private readonly jobQueue?: JobQueue,
@@ -71,6 +110,27 @@ export class InventoryService implements OnModuleInit {
     this.jobQueue?.registerHandler(RESERVATION_EXPIRY_JOB_TYPE, async () => {
       await this.sweepExpiredReservations();
     });
+
+    // Best-effort 60s sweep when app is running (FR-INV-05); skipped in tests and unref'd
+    if (process.env.NODE_ENV !== 'test') {
+      this.sweepTimer = setInterval(() => {
+        if (this.isSweeping) return;
+        this.isSweeping = true;
+        void this.sweepExpiredReservations()
+          .catch(() => undefined)
+          .finally(() => {
+            this.isSweeping = false;
+          });
+      }, SWEEP_INTERVAL_MS);
+      this.sweepTimer.unref();
+    }
+  }
+
+  onModuleDestroy(): void {
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
   }
 
   /** Resolve active warehouse by id, or the single V1.0 default warehouse (BR-INV-12). */
@@ -145,6 +205,12 @@ export class InventoryService implements OnModuleInit {
       db.stockReservation.count({ where: { variantId: { in: variantIds } } }),
     ]);
     return txCount > 0 || resCount > 0;
+  }
+
+  /** Delete inventory_items for variants with no history (Table Ownership helper for Catalog). */
+  async deleteInventoryItemsForVariants(tx: DbClient, variantIds: string[]): Promise<void> {
+    if (variantIds.length === 0) return;
+    await tx.inventoryItem.deleteMany({ where: { variantId: { in: variantIds } } });
   }
 
   /**
@@ -277,6 +343,8 @@ export class InventoryService implements OnModuleInit {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([variantId, qty]) => ({ variantId, qty }));
 
+    const pendingLowStockAlerts: PendingLowStockAlert[] = [];
+
     const run = async (tx: Prisma.TransactionClient): Promise<ReserveStockResult> => {
       const warehouse = await this.resolveWarehouse(input.warehouseId, tx);
       const variantIds = sortedItems.map((i) => i.variantId);
@@ -371,6 +439,20 @@ export class InventoryService implements OnModuleInit {
           },
         });
 
+        // Step 5: Mark low_stock_alert_sent once when crossing threshold (FR-INV-11)
+        if (!row.low_stock_alert_sent && row.available_qty <= row.low_stock_threshold) {
+          await tx.inventoryItem.update({
+            where: { id: row.id },
+            data: { lowStockAlertSent: true },
+          });
+          pendingLowStockAlerts.push({
+            warehouseId: warehouse.id,
+            variantId: item.variantId,
+            availableQty: row.available_qty,
+            lowStockThreshold: row.low_stock_threshold,
+          });
+        }
+
         reservedItems.push({
           variantId: item.variantId,
           qty: item.qty,
@@ -388,7 +470,9 @@ export class InventoryService implements OnModuleInit {
       };
     };
 
-    return outerTx ? run(outerTx) : this.prisma.$transaction(run);
+    const result = await (outerTx ? run(outerTx) : this.prisma.$transaction(run));
+    await this.enqueueLowStockAlerts(pendingLowStockAlerts);
+    return result;
   }
 
   /** Confirm ACTIVE reservations for an order (e.g., on successful ZaloPay webhook). Idempotent. */
@@ -722,7 +806,9 @@ export class InventoryService implements OnModuleInit {
       );
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const pendingLowStockAlerts: PendingLowStockAlert[] = [];
+
+    const result = await this.prisma.$transaction(async (tx) => {
       const warehouse = await this.resolveWarehouse(input.warehouse_id, tx);
 
       const variant = await tx.productVariant.findFirst({
@@ -737,6 +823,13 @@ export class InventoryService implements OnModuleInit {
         );
       }
 
+      // Inline Lazy Release before checking on_hand_qty + delta_qty >= reserved_qty (SRS §3.1A)
+      const releasedCount = await this.releaseExpiredReservationsForVariants(tx, warehouse.id, [
+        input.sku_id,
+      ]);
+      // applyReleasedReservations bumps version by 1 when expired holds were released in this TX
+      const effectiveExpectedVersion = input.expected_version + (releasedCount > 0 ? 1 : 0);
+
       const updated = await tx.$queryRaw<UpdatedInventoryRow[]>`
         UPDATE inventory_items
         SET on_hand_qty = on_hand_qty + ${input.delta_qty},
@@ -748,7 +841,7 @@ export class InventoryService implements OnModuleInit {
             updated_at = NOW()
         WHERE warehouse_id = ${warehouse.id}::uuid
           AND variant_id = ${input.sku_id}::uuid
-          AND version = ${input.expected_version}
+          AND version = ${effectiveExpectedVersion}
           AND (on_hand_qty + ${input.delta_qty}) >= reserved_qty
         RETURNING
           id, on_hand_qty, reserved_qty, available_qty,
@@ -772,7 +865,7 @@ export class InventoryService implements OnModuleInit {
             HttpStatus.NOT_FOUND,
           );
         }
-        if (current.version !== input.expected_version) {
+        if (current.version !== effectiveExpectedVersion) {
           throw new BusinessException(
             'INVENTORY_VERSION_CONFLICT',
             'Dữ liệu tồn kho vừa được cập nhật bởi thao tác khác. Vui lòng tải lại trước khi lưu.',
@@ -819,6 +912,19 @@ export class InventoryService implements OnModuleInit {
         },
       });
 
+      if (!row.low_stock_alert_sent && row.available_qty <= row.low_stock_threshold) {
+        await tx.inventoryItem.update({
+          where: { id: row.id },
+          data: { lowStockAlertSent: true },
+        });
+        pendingLowStockAlerts.push({
+          warehouseId: warehouse.id,
+          variantId: input.sku_id,
+          availableQty: row.available_qty,
+          lowStockThreshold: row.low_stock_threshold,
+        });
+      }
+
       return {
         inventory_item_id: row.id,
         sku_id: variant.id,
@@ -830,6 +936,9 @@ export class InventoryService implements OnModuleInit {
         transaction_id: ledger.id.toString(),
       };
     });
+
+    await this.enqueueLowStockAlerts(pendingLowStockAlerts);
+    return result;
   }
 
   /** Admin: Update low_stock_threshold with Optimistic Locking. */
@@ -963,17 +1072,126 @@ export class InventoryService implements OnModuleInit {
     return { items: paged, meta: buildPaginationMeta(page, limit, total) };
   }
 
-  /** Admin: Low-stock SKUs where effective available_qty <= low_stock_threshold (FR-INV-11). */
+  /** Admin: Low-stock SKUs filtered & paginated directly in SQL (FR-INV-11). */
   async listLowStock(page = 1, limit = 20, warehouseId?: string) {
-    const res = await this.listInventory({ warehouse_id: warehouseId, page: 1, limit: 100 });
-    const filtered = (res.items as Array<{ stock_status: string }>).filter(
-      (i) => i.stock_status === 'LOW_STOCK' || i.stock_status === 'OUT_OF_STOCK',
-    );
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(100, Math.max(1, limit));
+    const offset = (safePage - 1) * safeLimit;
+    const warehouse = await this.resolveWarehouse(warehouseId);
+
+    const [countRows, rows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ total: bigint | number }>>`
+        WITH eff AS (
+          SELECT
+            ii.on_hand_qty,
+            ii.available_qty,
+            ii.low_stock_threshold,
+            COALESCE((
+              SELECT SUM(sr.qty)
+              FROM stock_reservations sr
+              WHERE sr.warehouse_id = ii.warehouse_id
+                AND sr.variant_id = ii.variant_id
+                AND sr.status = 'ACTIVE'::reservation_status_enum
+                AND sr.expires_at IS NOT NULL
+                AND sr.expires_at <= NOW()
+            ), 0)::int AS expired_qty
+          FROM inventory_items ii
+          JOIN product_variants pv ON pv.id = ii.variant_id AND pv.deleted_at IS NULL
+          JOIN products p ON p.id = pv.product_id AND p.deleted_at IS NULL
+          WHERE ii.warehouse_id = ${warehouse.id}::uuid
+        )
+        SELECT COUNT(*)::bigint AS total
+        FROM eff
+        WHERE LEAST(on_hand_qty, available_qty + expired_qty) <= low_stock_threshold
+      `,
+      this.prisma.$queryRaw<LowStockQueryRow[]>`
+        WITH eff AS (
+          SELECT
+            ii.id,
+            ii.warehouse_id,
+            ii.variant_id,
+            pv.sku,
+            pv.variant_label,
+            pv.is_active,
+            p.id AS product_id,
+            p.name AS product_name,
+            p.slug AS product_slug,
+            p.style_code AS product_style_code,
+            ii.on_hand_qty,
+            ii.reserved_qty,
+            ii.available_qty,
+            ii.sold_qty,
+            ii.low_stock_threshold,
+            ii.version,
+            ii.updated_at,
+            COALESCE((
+              SELECT SUM(sr.qty)
+              FROM stock_reservations sr
+              WHERE sr.warehouse_id = ii.warehouse_id
+                AND sr.variant_id = ii.variant_id
+                AND sr.status = 'ACTIVE'::reservation_status_enum
+                AND sr.expires_at IS NOT NULL
+                AND sr.expires_at <= NOW()
+            ), 0)::int AS expired_qty
+          FROM inventory_items ii
+          JOIN product_variants pv ON pv.id = ii.variant_id AND pv.deleted_at IS NULL
+          JOIN products p ON p.id = pv.product_id AND p.deleted_at IS NULL
+          WHERE ii.warehouse_id = ${warehouse.id}::uuid
+        )
+        SELECT
+          id,
+          warehouse_id,
+          variant_id,
+          sku,
+          variant_label,
+          is_active,
+          product_id,
+          product_name,
+          product_slug,
+          product_style_code,
+          on_hand_qty,
+          GREATEST(0, reserved_qty - expired_qty) AS effective_reserved_qty,
+          LEAST(on_hand_qty, available_qty + expired_qty) AS effective_available_qty,
+          sold_qty,
+          low_stock_threshold,
+          version,
+          updated_at
+        FROM eff
+        WHERE LEAST(on_hand_qty, available_qty + expired_qty) <= low_stock_threshold
+        ORDER BY LEAST(on_hand_qty, available_qty + expired_qty) ASC, updated_at DESC, id DESC
+        LIMIT ${safeLimit}
+        OFFSET ${offset}
+      `,
+    ]);
+
+    const total = Number(countRows[0]?.total ?? 0);
     return {
-      items: filtered.slice((safePage - 1) * safeLimit, safePage * safeLimit),
-      meta: buildPaginationMeta(safePage, safeLimit, filtered.length),
+      items: rows.map((row) => ({
+        id: row.id,
+        warehouse_id: row.warehouse_id,
+        sku_id: row.variant_id,
+        sku: row.sku,
+        variant_label: row.variant_label,
+        is_active: row.is_active,
+        product: {
+          id: row.product_id,
+          name: row.product_name,
+          slug: row.product_slug,
+          style_code: row.product_style_code,
+        },
+        on_hand_qty: row.on_hand_qty,
+        reserved_qty: row.effective_reserved_qty,
+        available_qty: row.effective_available_qty,
+        sold_qty: row.sold_qty,
+        low_stock_threshold: row.low_stock_threshold,
+        stock_status: computeStockStatus(row.effective_available_qty, row.low_stock_threshold),
+        version: row.version,
+        updated_at:
+          row.updated_at instanceof Date
+            ? row.updated_at.toISOString()
+            : new Date(row.updated_at).toISOString(),
+      })),
+      meta: buildPaginationMeta(safePage, safeLimit, total),
     };
   }
 
@@ -1067,6 +1285,23 @@ export class InventoryService implements OnModuleInit {
       is_default: w.isDefault,
       is_active: w.isActive,
     }));
+  }
+
+  private async enqueueLowStockAlerts(alerts: PendingLowStockAlert[]): Promise<void> {
+    if (!this.jobQueue || alerts.length === 0) return;
+    const dayKey = new Date().toISOString().slice(0, 10);
+    for (const alert of alerts) {
+      await this.jobQueue.enqueue({
+        jobType: LOW_STOCK_ALERT_JOB_TYPE,
+        dedupeKey: `low-stock:${alert.warehouseId}:${alert.variantId}:${dayKey}`,
+        payload: {
+          warehouse_id: alert.warehouseId,
+          variant_id: alert.variantId,
+          available_qty: alert.availableQty,
+          low_stock_threshold: alert.lowStockThreshold,
+        },
+      });
+    }
   }
 
   /** Helper: decrement reserved_qty in variant_id ASC order and append ledger rows. */

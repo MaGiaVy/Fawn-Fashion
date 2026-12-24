@@ -2,6 +2,7 @@ export const RESERVATION_TTL_MINUTES = 15;
 export const RESERVATION_TTL_MS = RESERVATION_TTL_MINUTES * 60 * 1000;
 
 export const RESERVATION_EXPIRY_JOB_TYPE = 'inventory.release_expired_reservations';
+export const LOW_STOCK_ALERT_JOB_TYPE = 'inventory.low_stock_alert';
 
 export const ADJUSTMENT_REASON_CODES = [
   'DAMAGED',

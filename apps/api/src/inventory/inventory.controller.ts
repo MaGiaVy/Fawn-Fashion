@@ -12,6 +12,22 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Type } from 'class-transformer';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  NotEquals,
+  ValidateNested,
+} from 'class-validator';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -20,13 +36,97 @@ import { PERMISSIONS } from '../auth/rbac.constants';
 import { okResponse } from '../common/api-response';
 import { JOB_QUEUE, type JobQueue } from '../job-queue/job-queue.interface';
 import { InventoryService } from './inventory.service';
-import type {
-  AdjustStockInput,
-  InventoryTxType,
-  StockInInput,
-  StockStatus,
+import {
+  ADJUSTMENT_REASON_CODES,
+  type AdjustmentReasonCode,
+  type InventoryTxType,
+  type StockStatus,
 } from './inventory.types';
 
+export class StockInItemDto {
+  @IsUUID()
+  sku_id!: string;
+
+  @IsInt()
+  @Min(1)
+  @Max(100_000)
+  qty!: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expected_version?: number;
+}
+
+export class StockInDto {
+  @IsOptional()
+  @IsUUID()
+  warehouse_id?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  reference_code?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => StockInItemDto)
+  items!: StockInItemDto[];
+}
+
+export class AdjustStockDto {
+  @IsOptional()
+  @IsUUID()
+  warehouse_id?: string;
+
+  @IsUUID()
+  sku_id!: string;
+
+  @IsInt()
+  @NotEquals(0)
+  @Min(-100_000)
+  @Max(100_000)
+  delta_qty!: number;
+
+  @IsIn(ADJUSTMENT_REASON_CODES)
+  reason_code!: AdjustmentReasonCode;
+
+  @IsString()
+  @MinLength(5)
+  @MaxLength(500)
+  note!: string;
+
+  @IsInt()
+  @Min(0)
+  expected_version!: number;
+}
+
+export class UpdateThresholdDto {
+  @IsInt()
+  @Min(0)
+  @Max(10_000)
+  low_stock_threshold!: number;
+
+  @IsInt()
+  @Min(0)
+  expected_version!: number;
+}
+
+export class RunDueJobsDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  batch_limit?: number;
+}
+
+// shortcut: stocktakes, transactions?export=csv, warehouse write CRUD deferred to #14 Admin Operations
 @Controller('admin/inventory')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AdminInventoryController {
@@ -70,14 +170,14 @@ export class AdminInventoryController {
 
   @Post('stock-in')
   @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
-  async stockIn(@Body() body: StockInInput, @CurrentUser() user: AuthenticatedUser) {
+  async stockIn(@Body() body: StockInDto, @CurrentUser() user: AuthenticatedUser) {
     return okResponse(await this.inventory.stockIn(body, user.id));
   }
 
   @Post('adjustments')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
-  async adjust(@Body() body: AdjustStockInput, @CurrentUser() user: AuthenticatedUser) {
+  async adjust(@Body() body: AdjustStockDto, @CurrentUser() user: AuthenticatedUser) {
     return okResponse(await this.inventory.adjustStock(body, user.id));
   }
 
@@ -85,7 +185,7 @@ export class AdminInventoryController {
   @RequirePermissions(PERMISSIONS.INVENTORY_MANAGE)
   async updateThreshold(
     @Param('inventoryItemId') inventoryItemId: string,
-    @Body() body: { low_stock_threshold: number; expected_version: number },
+    @Body() body: UpdateThresholdDto,
   ) {
     return okResponse(
       await this.inventory.updateThreshold(
@@ -151,7 +251,7 @@ export class AdminJobsController {
   @Post('run-due')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSIONS.SYSTEM_JOBS_MANAGE)
-  async runDue(@Body() body?: { batch_limit?: number }) {
+  async runDue(@Body() body: RunDueJobsDto) {
     const sweep = await this.inventory.sweepExpiredReservations(body?.batch_limit ?? 100);
     const queuedJobsProcessed = this.jobQueue ? await this.jobQueue.runOnce() : 0;
     return okResponse({

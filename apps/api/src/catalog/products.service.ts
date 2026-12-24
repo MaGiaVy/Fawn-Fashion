@@ -1109,7 +1109,7 @@ export class ProductsService {
       if (nextSku !== variant.sku) {
         const hasHistory = this.inventory
           ? await this.inventory.hasVariantHistory(variantId)
-          : ((await this.prisma.inventoryTransaction?.count({ where: { variantId } })) ?? 0) > 0;
+          : false;
         if (hasHistory) {
           throw new BusinessException(
             'SKU_IMMUTABLE_HAS_HISTORY',
@@ -1333,9 +1333,7 @@ export class ProductsService {
     if (variantIds.length > 0) {
       const hasHistory = this.inventory
         ? await this.inventory.hasAnyVariantHistory(variantIds)
-        : ((await this.prisma.inventoryTransaction?.count({
-            where: { variantId: { in: variantIds } },
-          })) ?? 0) > 0;
+        : false;
       if (hasHistory) {
         throw new BusinessException(
           'SKU_IMMUTABLE_HAS_HISTORY',
@@ -1347,8 +1345,8 @@ export class ProductsService {
 
     // shortcut: also check order_items history when Orders (#8) lands
     await this.prisma.$transaction(async (tx) => {
-      if (variantIds.length > 0) {
-        await tx.inventoryItem?.deleteMany({ where: { variantId: { in: variantIds } } });
+      if (variantIds.length > 0 && this.inventory) {
+        await this.inventory.deleteInventoryItemsForVariants(tx, variantIds);
       }
       await tx.productVariant.deleteMany({ where: { productId: id } });
       await tx.product.delete({ where: { id } });
