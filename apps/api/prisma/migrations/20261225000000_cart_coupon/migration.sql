@@ -1,4 +1,4 @@
-﻿-- =============================================================================
+-- =============================================================================
 -- Migration: Cart (Guest + Customer) & Coupon Stacking
 -- Spec: docs/database_spec.md (§4.1-4.2, §8.1-8.2), docs/srs/04-cart-and-promotion.md
 -- Issue: #7 [06] Cart (Guest + Merge) & Coupon Stacking
