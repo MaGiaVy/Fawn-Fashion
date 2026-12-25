@@ -38,9 +38,20 @@ test('DualEraAuthPage matches Stitch node_10877815161159965386 (Fawn brand, Time
   assert.equal(/DoeCapy/i.test(authUi), false, 'Must use brand Fawn, never DoeCapy');
 });
 
-test('/login and /register Next.js App Router pages exist', () => {
+test('/login, /register, /verify-email and /reset-password Next.js App Router pages exist', () => {
   const loginPage = fs.readFileSync(path.join(root, 'src/app/login/page.tsx'), 'utf8');
   const registerPage = fs.readFileSync(path.join(root, 'src/app/register/page.tsx'), 'utf8');
+  const verifyPage = fs.readFileSync(path.join(root, 'src/app/verify-email/page.tsx'), 'utf8');
+  const resetPage = fs.readFileSync(path.join(root, 'src/app/reset-password/page.tsx'), 'utf8');
+  const authUi = fs.readFileSync(
+    path.join(root, 'src/components/auth/DualEraAuthPage.tsx'),
+    'utf8',
+  );
   assert.match(loginPage, /DualEraAuthPage/);
   assert.match(registerPage, /initialTab="register"/);
+  assert.match(verifyPage, /VerifyEmailClient/);
+  assert.match(resetPage, /ResetPasswordClient/);
+  assert.match(authUi, /forgotPasswordRequest/);
+  assert.match(authUi, /resendVerificationRequest/);
+  assert.equal(/tích hợp email Brevo ở giai đoạn #03B/i.test(authUi), false, 'Forgot tab must call real API');
 });

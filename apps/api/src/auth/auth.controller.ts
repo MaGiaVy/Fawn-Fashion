@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  Get,
   HttpCode,
   HttpStatus,
   Post,
@@ -14,6 +13,7 @@ import {
   IsEmail,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -61,6 +61,56 @@ export class LoginDto {
   @IsOptional()
   @IsBoolean()
   remember_me?: boolean;
+}
+
+export class VerifyEmailDto {
+  @IsString()
+  @MinLength(32)
+  @MaxLength(128)
+  @Matches(/^[a-f0-9]+$/i, { message: 'Token xác thực không hợp lệ.' })
+  token!: string;
+}
+
+export class EmailOnlyDto {
+  @IsEmail()
+  @MaxLength(255)
+  email!: string;
+}
+
+export class ResetPasswordDto {
+  @IsString()
+  @MinLength(32)
+  @MaxLength(128)
+  @Matches(/^[a-f0-9]+$/i, { message: 'Token đặt lại mật khẩu không hợp lệ.' })
+  token!: string;
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(128)
+  new_password!: string;
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(128)
+  confirm_password!: string;
+}
+
+export class ChangePasswordDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  current_password?: string;
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(128)
+  new_password!: string;
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(128)
+  confirm_password!: string;
 }
 
 function setRefreshCookie(res: Response, token: string, maxAgeMs: number): void {
@@ -116,18 +166,53 @@ export class AuthController {
 
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  async register(
-    @Body() dto: RegisterDto,
-    @Req() req: AuthenticatedRequest,
-    @Res({ passthrough: true }) res: Response,
+  async register(@Body() dto: RegisterDto) {
+    const result = await this.auth.register(dto);
+    return okResponse(result);
+  }
+
+  @Post('verify-email')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async verifyEmail(@Body() dto: VerifyEmailDto) {
+    const result = await this.auth.verifyEmail(dto.token);
+    return okResponse(result);
+  }
+
+  @Post('resend-verification')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 3, ttl: 15 * 60_000 } })
+  async resendVerification(@Body() dto: EmailOnlyDto) {
+    const result = await this.auth.resendVerification(dto.email);
+    return okResponse(result);
+  }
+
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 3, ttl: 15 * 60_000 } })
+  async forgotPassword(@Body() dto: EmailOnlyDto) {
+    const result = await this.auth.forgotPassword(dto.email);
+    return okResponse(result);
+  }
+
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 15 * 60_000 } })
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    const result = await this.auth.resetPassword(dto);
+    return okResponse(result);
+  }
+
+  @Post('change-password')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 15 * 60_000 } })
+  async changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ChangePasswordDto,
   ) {
-    const result = await this.auth.register(dto, extractRequestMeta(req));
-    setRefreshCookie(res, result.refreshToken, result.refreshMaxAgeMs);
-    return okResponse({
-      access_token: result.accessToken,
-      expires_in: result.expiresIn,
-      user: result.user,
-    });
+    const result = await this.auth.changePassword(user, dto);
+    return okResponse(result);
   }
 
   @Post('login')
@@ -205,21 +290,5 @@ export class AuthController {
     const data = await this.auth.logoutAll(user);
     clearRefreshCookie(res);
     return okResponse(data);
-  }
-}
-
-@Controller('users')
-export class UsersMeController {
-  @Get('me')
-  @UseGuards(JwtAuthGuard)
-  me(@CurrentUser() user: AuthenticatedUser) {
-    return okResponse({
-      id: user.id,
-      email: user.email,
-      full_name: user.fullName,
-      avatar_url: user.avatarUrl,
-      roles: user.roles,
-      permissions: user.permissions,
-    });
   }
 }

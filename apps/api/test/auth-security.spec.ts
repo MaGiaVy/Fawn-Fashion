@@ -24,6 +24,7 @@ import {
 import { AdminProductsController } from '../src/catalog/products.controller';
 import { WishlistController } from '../src/catalog/wishlist.controller';
 import type { WishlistService } from '../src/catalog/wishlist.service';
+import type { EnqueueJobInput, JobQueue, JobRecord } from '../src/job-queue/job-queue.interface';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { CloudinaryStorageAdapter } from '../src/storage/cloudinary-storage.adapter';
 import { UploadsController } from '../src/storage/uploads.controller';
@@ -35,6 +36,7 @@ interface StoredUser {
   fullName: string;
   avatarUrl: string | null;
   status: string;
+  emailVerifiedAt: Date | null;
   tokenVersion: number;
   failedLoginCount: number;
   lockedUntil: Date | null;
@@ -55,9 +57,58 @@ interface StoredSession {
   expiresAt: Date;
 }
 
+interface StoredAuthToken {
+  id: string;
+  userId: string;
+  tokenType: string;
+  tokenHash: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  createdAt: Date;
+}
+
+function createMockJobQueue() {
+  const enqueued: EnqueueJobInput[] = [];
+  const queue: JobQueue = {
+    enqueue: jest.fn(async (input: EnqueueJobInput) => {
+      enqueued.push(input);
+      return {
+        id: `job-${enqueued.length}`,
+        jobType: input.jobType,
+        dedupeKey: input.dedupeKey ?? null,
+        payload: (input.payload ?? {}) as JobRecord['payload'],
+        status: 'QUEUED' as const,
+        priority: input.priority ?? 5,
+        attempts: 0,
+        maxAttempts: input.maxAttempts ?? 5,
+        runAt: input.runAt ?? new Date(),
+        lockedAt: null,
+        lockedBy: null,
+        lastError: null,
+        completedAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+    }),
+    registerHandler: jest.fn(),
+    reclaimStaleJobs: jest.fn().mockResolvedValue(0),
+    runOnce: jest.fn().mockResolvedValue(0),
+  };
+  return { queue, enqueued };
+}
+
+function extractTokenFromEnqueuedEmail(enqueued: EnqueueJobInput[]): string {
+  const last = enqueued[enqueued.length - 1];
+  const payload = last?.payload as { textContent?: string } | undefined;
+  const match = payload?.textContent?.match(/token=([a-f0-9]+)/i);
+  if (!match?.[1]) throw new Error('Expected verification token in email payload');
+  return match[1];
+}
+
 function createInMemoryAuthPrisma() {
   const users = new Map<string, StoredUser>();
   const sessions = new Map<string, StoredSession>();
+  const authTokens = new Map<string, StoredAuthToken>();
 
   const buildUserWithRoles = (u: StoredUser) => ({
     ...u,
@@ -99,7 +150,8 @@ function createInMemoryAuthPrisma() {
           passwordHash: (data.passwordHash as string) ?? null,
           fullName: data.fullName as string,
           avatarUrl: null,
-          status: (data.status as string) ?? 'ACTIVE',
+          status: (data.status as string) ?? 'PENDING_VERIFICATION',
+          emailVerifiedAt: null,
           tokenVersion: (data.tokenVersion as number) ?? 1,
           failedLoginCount: (data.failedLoginCount as number) ?? 0,
           lockedUntil: null,
@@ -113,6 +165,8 @@ function createInMemoryAuthPrisma() {
       update: jest.fn(({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
         const u = users.get(where.id);
         if (!u) throw new Error('User not found');
+        if (typeof data.status === 'string') u.status = data.status;
+        if ('emailVerifiedAt' in data) u.emailVerifiedAt = (data.emailVerifiedAt as Date | null) ?? null;
         if (typeof data.failedLoginCount === 'number') u.failedLoginCount = data.failedLoginCount;
         if ('lockedUntil' in data) u.lockedUntil = (data.lockedUntil as Date | null) ?? null;
         if ('lastLoginAt' in data) u.lastLoginAt = (data.lastLoginAt as Date | null) ?? null;
@@ -125,6 +179,49 @@ function createInMemoryAuthPrisma() {
         }
         return Promise.resolve(u);
       }),
+    },
+    authToken: {
+      create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
+        const tok: StoredAuthToken = {
+          id: data.id as string,
+          userId: data.userId as string,
+          tokenType: data.tokenType as string,
+          tokenHash: data.tokenHash as string,
+          expiresAt: data.expiresAt as Date,
+          usedAt: null,
+          createdAt: new Date(),
+        };
+        authTokens.set(tok.id, tok);
+        return Promise.resolve(tok);
+      }),
+      findUnique: jest.fn(({ where }: { where: { tokenHash?: string } }) => {
+        for (const t of authTokens.values()) {
+          if (where.tokenHash && t.tokenHash === where.tokenHash) {
+            return Promise.resolve({ ...t, user: users.get(t.userId) ?? null });
+          }
+        }
+        return Promise.resolve(null);
+      }),
+      updateMany: jest.fn(
+        ({
+          where,
+          data,
+        }: {
+          where: { id?: string; userId?: string; tokenType?: string; usedAt?: null };
+          data: { usedAt: Date };
+        }) => {
+          let count = 0;
+          for (const t of authTokens.values()) {
+            if (where.id && t.id !== where.id) continue;
+            if (where.userId && t.userId !== where.userId) continue;
+            if (where.tokenType && t.tokenType !== where.tokenType) continue;
+            if ('usedAt' in where && where.usedAt === null && t.usedAt !== null) continue;
+            t.usedAt = data.usedAt;
+            count++;
+          }
+          return Promise.resolve({ count });
+        },
+      ),
     },
     userSession: {
       create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
@@ -188,6 +285,7 @@ function createInMemoryAuthPrisma() {
     prisma: prisma as unknown as PrismaService,
     users,
     sessions,
+    authTokens,
   };
 }
 
@@ -205,7 +303,7 @@ function makeExecutionContext(
   } as unknown as ExecutionContext;
 }
 
-describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-IDOR (#3)', () => {
+describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-IDOR (#3 + #4)', () => {
   const prevCost = process.env.BCRYPT_COST;
   const prevSecret = process.env.JWT_ACCESS_SECRET;
 
@@ -235,17 +333,16 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
   describe('Brute-force lockout (locked_until + HTTP 429, never SUSPENDED)', () => {
     it('locks account temporarily after 5 consecutive failed logins with HTTP 429 without changing users.status', async () => {
       const { prisma, users } = createInMemoryAuthPrisma();
-      const auth = new AuthService(prisma);
+      const { queue, enqueued } = createMockJobQueue();
+      const auth = new AuthService(prisma, queue);
 
-      const registered = await auth.register(
-        {
-          full_name: 'Nguyễn Minh Thư',
-          email: 'minhthu@fawn.vn',
-          password: 'FawnAtelier1968',
-          accept_terms: true,
-        },
-        { ipAddress: '127.0.0.1' },
-      );
+      const registered = await auth.register({
+        full_name: 'Nguyễn Minh Thư',
+        email: 'minhthu@fawn.vn',
+        password: 'FawnAtelier1968',
+        accept_terms: true,
+      });
+      await auth.verifyEmail(extractTokenFromEnqueuedEmail(enqueued));
 
       // 4 failed attempts -> 401 AUTH_INVALID_CREDENTIALS
       for (let i = 1; i < MAX_FAILED_LOGINS; i++) {
@@ -283,15 +380,19 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
   describe('Refresh Token Rotation, Reuse Detection & CSRF header', () => {
     it('rotates refresh token preserving family_id and revokes entire family on reuse after grace period', async () => {
       const { prisma, sessions } = createInMemoryAuthPrisma();
-      const auth = new AuthService(prisma);
+      const { queue, enqueued } = createMockJobQueue();
+      const auth = new AuthService(prisma, queue);
 
-      const login1 = await auth.register(
-        {
-          full_name: 'Trần Lan Anh',
-          email: 'lananh@fawn.vn',
-          password: 'FawnAtelier1968',
-          accept_terms: true,
-        },
+      await auth.register({
+        full_name: 'Trần Lan Anh',
+        email: 'lananh@fawn.vn',
+        password: 'FawnAtelier1968',
+        accept_terms: true,
+      });
+      await auth.verifyEmail(extractTokenFromEnqueuedEmail(enqueued));
+
+      const login1 = await auth.login(
+        { email: 'lananh@fawn.vn', password: 'FawnAtelier1968' },
         { ipAddress: '10.0.0.1' },
       );
 
@@ -332,7 +433,8 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
 
     it('rejects POST /auth/refresh without X-Requested-With CSRF header (403)', async () => {
       const { prisma } = createInMemoryAuthPrisma();
-      const controller = new AuthController(new AuthService(prisma));
+      const { queue } = createMockJobQueue();
+      const controller = new AuthController(new AuthService(prisma, queue));
 
       const req = {
         headers: {},
@@ -353,16 +455,20 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
   describe('Logout & Logout-All immediate token revocation', () => {
     it('logoutAll increments token_version and JwtAuthGuard immediately rejects old access token', async () => {
       const { prisma, users } = createInMemoryAuthPrisma();
-      const auth = new AuthService(prisma);
+      const { queue, enqueued } = createMockJobQueue();
+      const auth = new AuthService(prisma, queue);
       const jwtGuard = new JwtAuthGuard(prisma);
 
-      const session = await auth.register(
-        {
-          full_name: 'Phạm Hải Đăng',
-          email: 'haidang@fawn.vn',
-          password: 'FawnAtelier1968',
-          accept_terms: true,
-        },
+      await auth.register({
+        full_name: 'Phạm Hải Đăng',
+        email: 'haidang@fawn.vn',
+        password: 'FawnAtelier1968',
+        accept_terms: true,
+      });
+      await auth.verifyEmail(extractTokenFromEnqueuedEmail(enqueued));
+
+      const session = await auth.login(
+        { email: 'haidang@fawn.vn', password: 'FawnAtelier1968' },
         {},
       );
 
@@ -432,7 +538,6 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
     });
 
     it('enforces granular permissions across ORDER_STAFF, WAREHOUSE_MANAGER, ADMIN, and SUPER_ADMIN', () => {
-      // ORDER_STAFF & WAREHOUSE_MANAGER can read admin products (catalog.read)
       for (const role of [ROLE_CODES.ORDER_STAFF, ROLE_CODES.WAREHOUSE_MANAGER, ROLE_CODES.CS_STAFF]) {
         expect(
           permGuard.canActivate(
@@ -444,7 +549,6 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
           ),
         ).toBe(true);
 
-        // But cannot create/manage products (catalog.manage -> 403)
         expect(() =>
           permGuard.canActivate(
             makeExecutionContext(
@@ -456,7 +560,6 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
         ).toThrow();
       }
 
-      // ADMIN can create products (catalog.manage)
       expect(
         permGuard.canActivate(
           makeExecutionContext(
@@ -467,7 +570,6 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
         ),
       ).toBe(true);
 
-      // ADMIN cannot hard-delete products (catalog.hard_delete -> 403)
       expect(() =>
         permGuard.canActivate(
           makeExecutionContext(
@@ -478,7 +580,6 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
         ),
       ).toThrow();
 
-      // SUPER_ADMIN can hard-delete products
       expect(
         permGuard.canActivate(
           makeExecutionContext(
@@ -502,7 +603,6 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
         }),
       ).toThrow();
 
-      // CUSTOMER can sign avatar uploads
       const ok = uploads.createSignature(customer, {
         folder: 'avatars',
         mime_type: 'image/jpeg',
@@ -528,6 +628,7 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
         fullName: 'User A',
         avatarUrl: null,
         status: 'ACTIVE',
+        emailVerifiedAt: new Date(),
         tokenVersion: 1,
         failedLoginCount: 0,
         lockedUntil: null,
@@ -553,7 +654,6 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
         { expiresIn: 900 },
       );
 
-      // Attacker sends User A's JWT along with spoofed X-User-Id header pointing to User B
       const req = {
         headers: {
           authorization: `Bearer ${tokenA}`,
@@ -565,7 +665,6 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
         jwtGuard.canActivate(makeExecutionContext(req, WishlistController.prototype.list, WishlistController)),
       ).resolves.toBe(true);
 
-      // JwtAuthGuard resolves req.user.id strictly from JWT (User A), never X-User-Id
       expect(req.user!.id).toBe(userAId);
       expect(req.user!.permissions).toContain(PERMISSIONS.CUSTOMER_SELF_READ);
 

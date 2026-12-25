@@ -120,4 +120,48 @@ describe('PostgresJobQueueService (unit)', () => {
       }),
     );
   });
+
+  it('scrubs raw token from job_queue.payload after email.send succeeds', async () => {
+    const now = new Date();
+    const update = jest.fn().mockResolvedValue({});
+    const rawToken = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789';
+    const prisma = {
+      jobQueue: { update },
+      $executeRaw: jest.fn().mockResolvedValue(0),
+      $queryRaw: jest.fn().mockResolvedValue([
+        {
+          id: '01900000-0000-7000-8000-000000000003',
+          job_type: 'email.send',
+          dedupe_key: 'email-verify:1',
+          payload: {
+            to: [{ email: 'user@fawn.vn', name: 'User' }],
+            subject: 'Xác thực Email',
+            htmlContent: `<a href="http://localhost:3000/verify-email?token=${rawToken}">Verify</a>`,
+            textContent: `http://localhost:3000/verify-email?token=${rawToken}`,
+          },
+          status: 'PROCESSING',
+          priority: 5,
+          attempts: 1,
+          max_attempts: 5,
+          run_at: now,
+          locked_at: now,
+          locked_by: 'worker-1',
+          last_error: null,
+          completed_at: null,
+          created_at: now,
+          updated_at: now,
+        },
+      ]),
+    } as unknown as PrismaService;
+
+    const queue = new PostgresJobQueueService(prisma);
+    queue.registerHandler('email.send', async () => undefined);
+
+    await queue.runOnce(1);
+    const savedPayload = update.mock.calls[0][0].data.payload as Record<string, unknown>;
+    expect(savedPayload.redacted).toBe(true);
+    expect(JSON.stringify(savedPayload)).not.toContain(rawToken);
+    expect(savedPayload.htmlContent).toBeUndefined();
+    expect(savedPayload.textContent).toBeUndefined();
+  });
 });

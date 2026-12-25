@@ -12,10 +12,12 @@ import {
 } from 'react';
 import {
   AuthApiError,
+  forgotPasswordRequest,
   loginRequest,
   logoutRequest,
   refreshSessionRequest,
   registerRequest,
+  resendVerificationRequest,
   sanitizeReturnUrl,
   type AuthUser,
 } from '@/lib/auth-api';
@@ -87,12 +89,23 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
   const [showRegPass2, setShowRegPass2] = useState(false);
 
   const [forgotEmail, setForgotEmail] = useState('');
-  const [forgotSent, setForgotSent] = useState(false);
+  const [forgotMessage, setForgotMessage] = useState<string | null>(null);
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resending, setResending] = useState(false);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [alert, setAlert] = useState<AlertState | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const id = setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [resendCooldown]);
 
   // Sync Time Loupe wipe position when era toggles
   useEffect(() => {
@@ -125,7 +138,7 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
       setTab(next);
       setAlert(null);
       setFieldErrors({});
-      setForgotSent(false);
+      setForgotMessage(null);
     },
     [forgotEmail, loginEmail, regEmail],
   );
@@ -211,6 +224,13 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
             title: 'Tài khoản tạm khóa bảo vệ (15 phút)',
             desc: err.message,
           });
+        } else if (err.code === 'AUTH_EMAIL_NOT_VERIFIED') {
+          setPendingVerifyEmail(trimmedEmail);
+          setAlert({
+            type: 'error',
+            title: 'Tài khoản chưa xác thực Email',
+            desc: err.message,
+          });
         } else {
           setAlert({
             type: 'error',
@@ -266,17 +286,18 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
     setFieldErrors({});
     setSubmitting(true);
     try {
-      const session = await registerRequest({
+      const result = await registerRequest({
         full_name: trimmedName,
         email: trimmedEmail,
         password: regPassword,
         accept_terms: regTerms,
       });
-      setCurrentUser(session.user);
+      setPendingVerifyEmail(result.user.email);
+      setResendCooldown(60);
       setAlert({
         type: 'success',
-        title: 'Tạo tài khoản thành công',
-        desc: `Thẻ hội viên Fawn của ${session.user.full_name} đã sẵn sàng.`,
+        title: 'Đăng ký thành công · Chờ xác thực Email',
+        desc: result.message,
       });
     } catch (err) {
       if (err instanceof AuthApiError) {
@@ -297,16 +318,70 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
     }
   }
 
-  function handleForgotSubmit(e: FormEvent) {
+  async function handleResendVerification() {
+    if (!pendingVerifyEmail || resendCooldown > 0 || resending) return;
+    setResending(true);
+    setAlert(null);
+    try {
+      const res = await resendVerificationRequest(pendingVerifyEmail);
+      setResendCooldown(res.cooldown_seconds || 60);
+      setAlert({
+        type: 'success',
+        title: 'Đã gửi lại Email xác thực',
+        desc: res.message,
+      });
+    } catch (err) {
+      if (err instanceof AuthApiError) {
+        const retrySec = Number(err.details?.[0]?.retry_after_seconds ?? 0);
+        if (retrySec > 0) setResendCooldown(retrySec);
+        setAlert({
+          type: 'error',
+          title: 'Chưa thể gửi lại Email',
+          desc: err.message,
+        });
+      } else {
+        setAlert({
+          type: 'error',
+          title: 'Lỗi kết nối',
+          desc: 'Không thể gửi lại email xác thực lúc này.',
+        });
+      }
+    } finally {
+      setResending(false);
+    }
+  }
+
+  async function handleForgotSubmit(e: FormEvent) {
     e.preventDefault();
     setAlert(null);
+    setForgotMessage(null);
     const trimmedEmail = forgotEmail.trim();
     if (!EMAIL_REGEX.test(trimmedEmail)) {
       setFieldErrors({ forgotEmail: 'Vui lòng nhập đúng địa chỉ email đã đăng ký.' });
       return;
     }
     setFieldErrors({});
-    setForgotSent(true);
+    setSubmitting(true);
+    try {
+      const res = await forgotPasswordRequest(trimmedEmail);
+      setForgotMessage(res.message);
+    } catch (err) {
+      if (err instanceof AuthApiError) {
+        setAlert({
+          type: 'error',
+          title: 'Không thể gửi yêu cầu khôi phục',
+          desc: err.message,
+        });
+      } else {
+        setAlert({
+          type: 'error',
+          title: 'Lỗi kết nối',
+          desc: 'Không thể kết nối máy chủ. Vui lòng thử lại.',
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleLogout(allDevices: boolean) {
@@ -495,8 +570,14 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Link
-                    href="/catalog"
+                    href="/account"
                     className="border border-ink bg-ink px-4 py-2 font-label text-label-md uppercase tracking-widest text-on-ink transition-colors hover:bg-muted"
+                  >
+                    Tài khoản &amp; Hồ sơ
+                  </Link>
+                  <Link
+                    href="/catalog"
+                    className="border border-ink/30 px-4 py-2 font-label text-label-md uppercase tracking-widest text-ink transition-colors hover:bg-bg"
                   >
                     Khám phá danh mục
                   </Link>
@@ -572,6 +653,25 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
                   {alert.title}
                 </p>
                 <p className="mt-1 font-body text-body-md">{alert.desc}</p>
+                {pendingVerifyEmail && (
+                  <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-ink/15 pt-3">
+                    <span className="font-mono text-[11px] text-muted">
+                      {pendingVerifyEmail}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={resendCooldown > 0 || resending}
+                      onClick={handleResendVerification}
+                      className="border border-ink bg-bg px-3 py-1.5 font-label text-[11px] uppercase tracking-widest text-ink transition-colors hover:bg-ink hover:text-on-ink disabled:opacity-50"
+                    >
+                      {resending
+                        ? 'Đang gửi lại...'
+                        : resendCooldown > 0
+                          ? `Gửi lại sau ${resendCooldown}s`
+                          : 'Gửi lại Email xác thực'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -851,7 +951,7 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
               </form>
             )}
 
-            {/* MODE 3: QUÊN MẬT KHẨU (UI preview; email flow in #03B) */}
+            {/* MODE 3: QUÊN MẬT KHẨU */}
             {tab === 'forgot' && (
               <form onSubmit={handleForgotSubmit} className="flex flex-col gap-5" noValidate>
                 <div>
@@ -890,17 +990,17 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
                   )}
                 </div>
 
-                <button type="submit" className={submitBtnClass}>
-                  Gửi liên kết đặt lại
+                <button type="submit" disabled={submitting} className={submitBtnClass}>
+                  {submitting ? 'Đang gửi yêu cầu...' : 'Gửi liên kết đặt lại'}
                 </button>
 
-                {forgotSent && (
-                  <div className="border border-ink/25 bg-surface p-4">
+                {forgotMessage && (
+                  <div className="border border-ink/25 bg-surface p-4" role="status">
                     <p className="font-label text-label-md uppercase text-ink">
-                      Đã ghi nhận yêu cầu
+                      Đã gửi yêu cầu khôi phục
                     </p>
                     <p className="mt-1 font-body text-label-md text-muted">
-                      Nếu email tồn tại trong hệ thống, liên kết đặt lại mật khẩu sẽ được gửi (tích hợp email Brevo ở giai đoạn #03B).
+                      {forgotMessage}
                     </p>
                   </div>
                 )}

@@ -10,7 +10,7 @@ import { Test } from '@nestjs/testing';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import * as cookieParser from 'cookie-parser';
 import * as request from 'supertest';
-import { AuthController, UsersMeController } from '../src/auth/auth.controller';
+import { AuthController } from '../src/auth/auth.controller';
 import {
   AuthService,
   hashRefreshToken,
@@ -34,22 +34,36 @@ import { AdminCategoriesController } from '../src/catalog/categories.controller'
 import { CategoriesService } from '../src/catalog/categories.service';
 import { WishlistController } from '../src/catalog/wishlist.controller';
 import { WishlistService } from '../src/catalog/wishlist.service';
+import {
+  JOB_QUEUE,
+  type EnqueueJobInput,
+  type JobQueue,
+  type JobRecord,
+} from '../src/job-queue/job-queue.interface';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { CloudinaryStorageAdapter } from '../src/storage/cloudinary-storage.adapter';
 import { STORAGE_PROVIDER } from '../src/storage/storage-provider.interface';
 import { UploadsController } from '../src/storage/uploads.controller';
+import { UsersController } from '../src/users/users.controller';
+import { UsersService } from '../src/users/users.service';
 
 interface StoredUser {
   id: string;
   email: string;
   passwordHash: string | null;
+  googleId: string | null;
   fullName: string;
+  phone: string | null;
   avatarUrl: string | null;
+  dateOfBirth: Date | null;
+  gender: string | null;
   status: string;
+  emailVerifiedAt: Date | null;
   tokenVersion: number;
   failedLoginCount: number;
   lockedUntil: Date | null;
   lastLoginAt: Date | null;
+  createdAt: Date;
   deletedAt: Date | null;
   roleCodes: RoleCode[];
 }
@@ -64,11 +78,23 @@ interface StoredSession {
   ipAddress: string | null;
   userAgent: string | null;
   expiresAt: Date;
+  createdAt: Date;
+}
+
+interface StoredAuthToken {
+  id: string;
+  userId: string;
+  tokenType: string;
+  tokenHash: string;
+  expiresAt: Date;
+  usedAt: Date | null;
+  createdAt: Date;
 }
 
 function createInMemoryPrisma() {
   const users = new Map<string, StoredUser>();
   const sessions = new Map<string, StoredSession>();
+  const authTokens = new Map<string, StoredAuthToken>();
 
   const buildUserWithRoles = (u: StoredUser) => ({
     ...u,
@@ -112,13 +138,19 @@ function createInMemoryPrisma() {
           id: data.id as string,
           email: data.email as string,
           passwordHash: (data.passwordHash as string) ?? null,
+          googleId: null,
           fullName: data.fullName as string,
+          phone: null,
           avatarUrl: null,
-          status: (data.status as string) ?? 'ACTIVE',
+          dateOfBirth: null,
+          gender: null,
+          status: (data.status as string) ?? 'PENDING_VERIFICATION',
+          emailVerifiedAt: null,
           tokenVersion: (data.tokenVersion as number) ?? 1,
           failedLoginCount: (data.failedLoginCount as number) ?? 0,
           lockedUntil: null,
           lastLoginAt: (data.lastLoginAt as Date) ?? null,
+          createdAt: new Date(),
           deletedAt: null,
           roleCodes: [ROLE_CODES.CUSTOMER],
         };
@@ -135,6 +167,9 @@ function createInMemoryPrisma() {
         }) => {
           const u = users.get(where.id);
           if (!u) throw new Error('User not found');
+          if (typeof data.status === 'string') u.status = data.status;
+          if ('emailVerifiedAt' in data)
+            u.emailVerifiedAt = (data.emailVerifiedAt as Date | null) ?? null;
           if (typeof data.failedLoginCount === 'number')
             u.failedLoginCount = data.failedLoginCount;
           if ('lockedUntil' in data)
@@ -152,6 +187,49 @@ function createInMemoryPrisma() {
         },
       ),
     },
+    authToken: {
+      create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
+        const tok: StoredAuthToken = {
+          id: data.id as string,
+          userId: data.userId as string,
+          tokenType: data.tokenType as string,
+          tokenHash: data.tokenHash as string,
+          expiresAt: data.expiresAt as Date,
+          usedAt: null,
+          createdAt: new Date(),
+        };
+        authTokens.set(tok.id, tok);
+        return Promise.resolve(tok);
+      }),
+      findUnique: jest.fn(({ where }: { where: { tokenHash?: string } }) => {
+        for (const t of authTokens.values()) {
+          if (where.tokenHash && t.tokenHash === where.tokenHash) {
+            return Promise.resolve({ ...t, user: users.get(t.userId) ?? null });
+          }
+        }
+        return Promise.resolve(null);
+      }),
+      updateMany: jest.fn(
+        ({
+          where,
+          data,
+        }: {
+          where: { id?: string; userId?: string; tokenType?: string; usedAt?: null };
+          data: { usedAt: Date };
+        }) => {
+          let count = 0;
+          for (const t of authTokens.values()) {
+            if (where.id && t.id !== where.id) continue;
+            if (where.userId && t.userId !== where.userId) continue;
+            if (where.tokenType && t.tokenType !== where.tokenType) continue;
+            if ('usedAt' in where && where.usedAt === null && t.usedAt !== null) continue;
+            t.usedAt = data.usedAt;
+            count++;
+          }
+          return Promise.resolve({ count });
+        },
+      ),
+    },
     userSession: {
       create: jest.fn(({ data }: { data: Record<string, unknown> }) => {
         const s: StoredSession = {
@@ -164,6 +242,7 @@ function createInMemoryPrisma() {
           ipAddress: (data.ipAddress as string | null) ?? null,
           userAgent: (data.userAgent as string | null) ?? null,
           expiresAt: data.expiresAt as Date,
+          createdAt: new Date(),
         };
         sessions.set(s.id, s);
         return Promise.resolve(s);
@@ -234,6 +313,7 @@ function createInMemoryPrisma() {
     prisma: prisma as unknown as PrismaService,
     users,
     sessions,
+    authTokens,
   };
 }
 
@@ -250,8 +330,42 @@ function extractCookieValue(cookies: string[], name: string): string | null {
   return raw ?? null;
 }
 
+function extractTokenFromEnqueuedEmail(enqueued: EnqueueJobInput[]): string {
+  const last = enqueued[enqueued.length - 1];
+  const payload = last?.payload as { textContent?: string } | undefined;
+  const match = payload?.textContent?.match(/token=([a-f0-9]+)/i);
+  if (!match?.[1]) throw new Error('Expected verification token in email payload');
+  return match[1];
+}
+
 async function createTestHttpApp() {
   const store = createInMemoryPrisma();
+  const enqueued: EnqueueJobInput[] = [];
+  const mockJobQueue: JobQueue = {
+    enqueue: jest.fn(async (input: EnqueueJobInput) => {
+      enqueued.push(input);
+      return {
+        id: `job-${enqueued.length}`,
+        jobType: input.jobType,
+        dedupeKey: input.dedupeKey ?? null,
+        payload: (input.payload ?? {}) as JobRecord['payload'],
+        status: 'QUEUED' as const,
+        priority: input.priority ?? 5,
+        attempts: 0,
+        maxAttempts: input.maxAttempts ?? 5,
+        runAt: input.runAt ?? new Date(),
+        lockedAt: null,
+        lockedBy: null,
+        lastError: null,
+        completedAt: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+    }),
+    registerHandler: jest.fn(),
+    reclaimStaleJobs: jest.fn().mockResolvedValue(0),
+    runOnce: jest.fn().mockResolvedValue(0),
+  };
 
   const mockCategories = {
     getAdminTree: jest.fn().mockResolvedValue([]),
@@ -292,12 +406,10 @@ async function createTestHttpApp() {
   };
 
   const moduleRef = await Test.createTestingModule({
-    imports: [
-      ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
-    ],
+    imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }])],
     controllers: [
       AuthController,
-      UsersMeController,
+      UsersController,
       AdminCategoriesController,
       AdminAttributesController,
       AdminBrandsController,
@@ -307,10 +419,12 @@ async function createTestHttpApp() {
     ],
     providers: [
       AuthService,
+      UsersService,
       JwtAuthGuard,
       PermissionsGuard,
       { provide: APP_GUARD, useClass: ThrottlerGuard },
       { provide: PrismaService, useValue: store.prisma },
+      { provide: JOB_QUEUE, useValue: mockJobQueue },
       { provide: CategoriesService, useValue: mockCategories },
       { provide: AttributesService, useValue: mockAttributes },
       { provide: WishlistService, useValue: mockWishlist },
@@ -335,10 +449,34 @@ async function createTestHttpApp() {
   );
 
   await app.init();
-  return { app, ...store, mockWishlist };
+
+  const registerVerifyAndLogin = async (
+    fullName: string,
+    email: string,
+    password = 'FawnAtelier1968',
+  ) => {
+    const regRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({ full_name: fullName, email, password, accept_terms: true });
+    expect(regRes.status).toBe(HttpStatus.CREATED);
+
+    const token = extractTokenFromEnqueuedEmail(enqueued);
+    const verifyRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/verify-email')
+      .send({ token });
+    expect(verifyRes.status).toBe(HttpStatus.OK);
+
+    const loginRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/login')
+      .send({ email, password });
+    expect(loginRes.status).toBe(HttpStatus.OK);
+    return loginRes;
+  };
+
+  return { app, ...store, enqueued, mockWishlist, registerVerifyAndLogin };
 }
 
-describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
+describe('Auth & RBAC HTTP Integration (Supertest — Issue #3 + #4)', () => {
   const prevCost = process.env.BCRYPT_COST;
   const prevSecret = process.env.JWT_ACCESS_SECRET;
 
@@ -397,27 +535,22 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
     }
   });
 
-  it('2) sets HttpOnly, SameSite=Lax, Path=/api/v1/auth cookie and never leaks refresh_token or password_hash in JSON', async () => {
-    const { app } = await createTestHttpApp();
+  it('2) sets HttpOnly, SameSite=Lax, Path=/api/v1/auth cookie on login and never leaks refresh_token or password_hash in JSON', async () => {
+    const { app, registerVerifyAndLogin } = await createTestHttpApp();
     try {
-      const regRes = await request(app.getHttpServer())
-        .post('/api/v1/auth/register')
-        .send({
-          full_name: 'Nguyễn Minh Thư',
-          email: 'cookiecheck@fawn.vn',
-          password: 'FawnAtelier1968',
-          accept_terms: true,
-        });
+      const loginRes = await registerVerifyAndLogin(
+        'Nguyễn Minh Thư',
+        'cookiecheck@fawn.vn',
+      );
 
-      expect(regRes.status).toBe(HttpStatus.CREATED);
-      expect(regRes.body.success).toBe(true);
-      expect(regRes.body.data.access_token).toBeTruthy();
-      expect(regRes.body.data.refresh_token).toBeUndefined();
-      expect(regRes.body.data.refreshToken).toBeUndefined();
-      expect(regRes.body.data.user.password_hash).toBeUndefined();
-      expect(regRes.body.data.user.passwordHash).toBeUndefined();
+      expect(loginRes.body.success).toBe(true);
+      expect(loginRes.body.data.access_token).toBeTruthy();
+      expect(loginRes.body.data.refresh_token).toBeUndefined();
+      expect(loginRes.body.data.refreshToken).toBeUndefined();
+      expect(loginRes.body.data.user.password_hash).toBeUndefined();
+      expect(loginRes.body.data.user.passwordHash).toBeUndefined();
 
-      const cookies = getSetCookies(regRes);
+      const cookies = getSetCookies(loginRes);
       const refreshCookie = cookies.find((c) =>
         c.startsWith(`${REFRESH_COOKIE_NAME}=`),
       );
@@ -431,26 +564,20 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
   });
 
   it('3) preserves cookie during 5s rotation grace period, revokes family + clears cookie + logs warning on reuse after 5s', async () => {
-    const { app, sessions } = await createTestHttpApp();
+    const { app, sessions, registerVerifyAndLogin } = await createTestHttpApp();
     const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
     try {
-      const regRes = await request(app.getHttpServer())
-        .post('/api/v1/auth/register')
-        .send({
-          full_name: 'Trần Lan Anh',
-          email: 'grace@fawn.vn',
-          password: 'FawnAtelier1968',
-          accept_terms: true,
-        });
-      expect(regRes.status).toBe(HttpStatus.CREATED);
+      const loginRes = await registerVerifyAndLogin(
+        'Trần Lan Anh',
+        'grace@fawn.vn',
+      );
 
       const rawToken1 = extractCookieValue(
-        getSetCookies(regRes),
+        getSetCookies(loginRes),
         REFRESH_COOKIE_NAME,
       )!;
       expect(rawToken1).toBeTruthy();
 
-      // First valid rotation -> issues rawToken2
       const rot1 = await request(app.getHttpServer())
         .post('/api/v1/auth/refresh')
         .set('X-Requested-With', 'XMLHttpRequest')
@@ -463,7 +590,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
       expect(rawToken2).toBeTruthy();
       expect(rawToken2).not.toBe(rawToken1);
 
-      // Replay rawToken1 within 5s grace period -> 401 WITHOUT clearing cookie
       const graceReplay = await request(app.getHttpServer())
         .post('/api/v1/auth/refresh')
         .set('X-Requested-With', 'XMLHttpRequest')
@@ -472,7 +598,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
       expect(graceReplay.body.error.code).toBe('AUTH_TOKEN_INVALID');
       expect(getSetCookies(graceReplay)).toHaveLength(0);
 
-      // Move rotatedAt beyond 5s grace period -> reuse detection triggers
       const oldSession = Array.from(sessions.values()).find(
         (s) => s.refreshTokenHash === hashRefreshToken(rawToken1),
       )!;
@@ -485,14 +610,12 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
       expect(reuseRes.status).toBe(HttpStatus.UNAUTHORIZED);
       expect(reuseRes.body.error.code).toBe('AUTH_REFRESH_REUSE_DETECTED');
 
-      // Reuse MUST clear the refresh cookie
       const clearedCookies = getSetCookies(reuseRes);
       const clearedRefresh = clearedCookies.find((c) =>
         c.startsWith(`${REFRESH_COOKIE_NAME}=;`),
       );
       expect(clearedRefresh).toBeDefined();
 
-      // Reuse MUST log a warning with userId, familyId, ipAddress and NEVER raw token
       expect(warnSpy).toHaveBeenCalled();
       const warnPayload = String(warnSpy.mock.calls[0]?.[0] ?? '');
       expect(warnPayload).toContain(oldSession.userId);
@@ -500,7 +623,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
       expect(warnPayload).toContain('ipAddress');
       expect(warnPayload).not.toContain(rawToken1);
 
-      // Newer token in the same family must now be rejected (COMPROMISED)
       const afterCompromise = await request(app.getHttpServer())
         .post('/api/v1/auth/refresh')
         .set('X-Requested-With', 'XMLHttpRequest')
@@ -513,19 +635,14 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
   });
 
   it('4) resets failedLoginCount after lockedUntil expires (1 wrong -> 401, 5 wrong -> 429 again)', async () => {
-    const { app, users } = await createTestHttpApp();
+    const { app, users, registerVerifyAndLogin } = await createTestHttpApp();
     try {
-      const regRes = await request(app.getHttpServer())
-        .post('/api/v1/auth/register')
-        .send({
-          full_name: 'Phạm Lockout',
-          email: 'lockout@fawn.vn',
-          password: 'FawnAtelier1968',
-          accept_terms: true,
-        });
-      const userId = regRes.body.data.user.id as string;
+      const loginRes = await registerVerifyAndLogin(
+        'Phạm Lockout',
+        'lockout@fawn.vn',
+      );
+      const userId = loginRes.body.data.user.id as string;
 
-      // 4 failed attempts -> 401
       for (let i = 0; i < 4; i++) {
         const res = await request(app.getHttpServer())
           .post('/api/v1/auth/login')
@@ -534,7 +651,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
         expect(res.status).toBe(HttpStatus.UNAUTHORIZED);
       }
 
-      // 5th failed attempt -> 429 AUTH_BRUTE_FORCE_LOCKED
       const fifth = await request(app.getHttpServer())
         .post('/api/v1/auth/login')
         .set('X-Forwarded-For', '203.0.113.10')
@@ -542,12 +658,10 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
       expect(fifth.status).toBe(HttpStatus.TOO_MANY_REQUESTS);
       expect(fifth.body.error.code).toBe('AUTH_BRUTE_FORCE_LOCKED');
 
-      // Simulate lockout window expiry
       const stored = users.get(userId)!;
       expect(stored.status).toBe('ACTIVE');
       stored.lockedUntil = new Date(Date.now() - 1_000);
 
-      // 1st wrong attempt after expiry MUST return 401 and reset counter to 1 (NOT re-lock)
       const afterExpiry1 = await request(app.getHttpServer())
         .post('/api/v1/auth/login')
         .set('X-Forwarded-For', '203.0.113.11')
@@ -557,7 +671,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
       expect(stored.failedLoginCount).toBe(1);
       expect(stored.lockedUntil).toBeNull();
 
-      // Attempts 2..4 -> 401
       for (let i = 0; i < 3; i++) {
         const res = await request(app.getHttpServer())
           .post('/api/v1/auth/login')
@@ -566,7 +679,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
         expect(res.status).toBe(HttpStatus.UNAUTHORIZED);
       }
 
-      // 5th wrong attempt after expiry -> 429 again
       const afterExpiry5 = await request(app.getHttpServer())
         .post('/api/v1/auth/login')
         .set('X-Forwarded-For', '203.0.113.11')
@@ -587,13 +699,19 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
           id,
           email,
           passwordHash: pwHash,
+          googleId: null,
           fullName: role,
+          phone: null,
           avatarUrl: null,
+          dateOfBirth: null,
+          gender: null,
           status: 'ACTIVE',
+          emailVerifiedAt: new Date(),
           tokenVersion: 1,
           failedLoginCount: 0,
           lockedUntil: null,
           lastLoginAt: null,
+          createdAt: new Date(),
           deletedAt: null,
           roleCodes: [role],
         });
@@ -615,12 +733,10 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
       const orderToken = await loginAs('order@fawn.vn');
       const custToken = await loginAs('cust@fawn.vn');
 
-      // Unauthenticated -> 401
       await request(app.getHttpServer())
         .get('/api/v1/admin/categories')
         .expect(HttpStatus.UNAUTHORIZED);
 
-      // CUSTOMER -> 403 on admin endpoints & product uploads; allowed on avatars & wishlists
       for (const path of [
         '/api/v1/admin/categories',
         '/api/v1/admin/attributes',
@@ -650,7 +766,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
         .set('Authorization', `Bearer ${custToken}`)
         .expect(HttpStatus.OK);
 
-      // ORDER_STAFF -> can read admin catalog (200), blocked on create/manage (403)
       for (const path of [
         '/api/v1/admin/categories',
         '/api/v1/admin/attributes',
@@ -675,7 +790,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
         .send({ name: 'Fawn' })
         .expect(HttpStatus.FORBIDDEN);
 
-      // ADMIN -> allowed on admin catalog writes & product uploads
       await request(app.getHttpServer())
         .post('/api/v1/admin/categories')
         .set('Authorization', `Bearer ${adminToken}`)
@@ -711,26 +825,21 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
   });
 
   it('6) blocks LOCKED and PENDING_VERIFICATION accounts with 403 on login, refresh, and guarded routes', async () => {
-    const { app, users } = await createTestHttpApp();
+    const { app, users, registerVerifyAndLogin } = await createTestHttpApp();
     try {
-      const regRes = await request(app.getHttpServer())
-        .post('/api/v1/auth/register')
-        .send({
-          full_name: 'Status Check',
-          email: 'status@fawn.vn',
-          password: 'FawnAtelier1968',
-          accept_terms: true,
-        });
-      const userId = regRes.body.data.user.id as string;
-      const accessToken = regRes.body.data.access_token as string;
+      const loginRes = await registerVerifyAndLogin(
+        'Status Check',
+        'status@fawn.vn',
+      );
+      const userId = loginRes.body.data.user.id as string;
+      const accessToken = loginRes.body.data.access_token as string;
       const refreshCookie = extractCookieValue(
-        getSetCookies(regRes),
+        getSetCookies(loginRes),
         REFRESH_COOKIE_NAME,
       )!;
 
       const stored = users.get(userId)!;
 
-      // Transition to LOCKED -> 403 AUTH_ACCOUNT_LOCKED everywhere
       stored.status = 'LOCKED';
 
       const loginLocked = await request(app.getHttpServer())
@@ -752,7 +861,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
       expect(refreshLocked.status).toBe(HttpStatus.FORBIDDEN);
       expect(refreshLocked.body.error.code).toBe('AUTH_ACCOUNT_LOCKED');
 
-      // Transition to PENDING_VERIFICATION -> 403 AUTH_EMAIL_NOT_VERIFIED everywhere
       stored.status = 'PENDING_VERIFICATION';
 
       const loginPending = await request(app.getHttpServer())
@@ -779,19 +887,10 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
   });
 
   it('7) logout on 1 device revokes only that session without kicking out another device', async () => {
-    const { app } = await createTestHttpApp();
+    const { app, registerVerifyAndLogin } = await createTestHttpApp();
     try {
-      await request(app.getHttpServer())
-        .post('/api/v1/auth/register')
-        .send({
-          full_name: 'Multi Device',
-          email: 'multi@fawn.vn',
-          password: 'FawnAtelier1968',
-          accept_terms: true,
-        })
-        .expect(HttpStatus.CREATED);
+      await registerVerifyAndLogin('Multi Device', 'multi@fawn.vn');
 
-      // Device A login
       const devA = await request(app.getHttpServer())
         .post('/api/v1/auth/login')
         .set('User-Agent', 'Device-A')
@@ -799,7 +898,6 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
       expect(devA.status).toBe(HttpStatus.OK);
       const tokenA = devA.body.data.access_token as string;
 
-      // Device B login
       const devB = await request(app.getHttpServer())
         .post('/api/v1/auth/login')
         .set('User-Agent', 'Device-B')
@@ -811,19 +909,16 @@ describe('Auth & RBAC HTTP Integration (Supertest — Issue #3)', () => {
         REFRESH_COOKIE_NAME,
       )!;
 
-      // Logout Device A
       const logoutA = await request(app.getHttpServer())
         .post('/api/v1/auth/logout')
         .set('Authorization', `Bearer ${tokenA}`);
       expect(logoutA.status).toBe(HttpStatus.OK);
 
-      // Device A token is revoked immediately
       await request(app.getHttpServer())
         .get('/api/v1/users/me')
         .set('Authorization', `Bearer ${tokenA}`)
         .expect(HttpStatus.UNAUTHORIZED);
 
-      // Device B remains active and can still access protected routes & refresh
       await request(app.getHttpServer())
         .get('/api/v1/users/me')
         .set('Authorization', `Bearer ${tokenB}`)

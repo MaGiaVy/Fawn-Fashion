@@ -21,6 +21,7 @@ export const PERMISSIONS = {
   INVENTORY_RESTOCK: 'inventory.restock',
   INVENTORY_EXPORT: 'inventory.export',
   WAREHOUSE_MANAGE: 'warehouse.manage',
+  SHIPPING_CONFIG: 'shipping.config',
   SYSTEM_JOBS_MANAGE: 'system.jobs.manage',
   USERS_CUSTOMER_READ: 'users.customer.read',
   USERS_CUSTOMER_LOCK: 'users.customer.lock',
@@ -116,6 +117,7 @@ export const PERMISSION_DEFINITIONS: Array<{
   { id: '01950000-0000-7000-7100-000000000023', key: PERMISSIONS.INVENTORY_EXPORT, module: 'inventory', description: 'Xuất CSV sổ cái biến động kho' },
   { id: '01950000-0000-7000-7100-000000000024', key: PERMISSIONS.WAREHOUSE_MANAGE, module: 'inventory', description: 'Tạo và cấu hình kho hàng' },
   { id: '01950000-0000-7000-7100-000000000025', key: PERMISSIONS.SYSTEM_JOBS_MANAGE, module: 'system', description: 'Kích hoạt thủ công tác vụ nền đến hạn' },
+  { id: '01950000-0000-7000-7100-000000000026', key: PERMISSIONS.SHIPPING_CONFIG, module: 'shipping', description: 'Đồng bộ và cấu hình địa giới hành chính GHN' },
 ];
 
 export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
@@ -127,6 +129,7 @@ export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
     PERMISSIONS.INVENTORY_MANAGE,
     PERMISSIONS.INVENTORY_RESTOCK,
     PERMISSIONS.INVENTORY_EXPORT,
+    PERMISSIONS.SHIPPING_CONFIG,
     PERMISSIONS.SYSTEM_JOBS_MANAGE,
     PERMISSIONS.UPLOADS_SIGN,
     PERMISSIONS.USERS_CUSTOMER_READ,

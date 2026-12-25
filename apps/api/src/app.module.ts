@@ -8,7 +8,9 @@ import { HealthModule } from './health/health.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { JobQueueModule } from './job-queue/job-queue.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ShippingModule } from './shipping/shipping.module';
 import { StorageModule } from './storage/storage.module';
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
@@ -24,6 +26,8 @@ import { StorageModule } from './storage/storage.module';
     JobQueueModule,
     EmailModule,
     StorageModule,
+    ShippingModule,
+    UsersModule,
     InventoryModule,
     CatalogModule,
   ],

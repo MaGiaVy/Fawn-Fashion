@@ -50,6 +50,18 @@ function redactError(err: unknown): string {
     .slice(0, 1000);
 }
 
+function redactEmailPayload(payload: Prisma.JsonValue): Prisma.InputJsonValue {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { redacted: true };
+  }
+  const rec = payload as Record<string, unknown>;
+  return {
+    redacted: true,
+    subject: typeof rec.subject === 'string' ? rec.subject : null,
+    recipient_count: Array.isArray(rec.to) ? rec.to.length : 0,
+  };
+}
+
 // shortcut: in-process polling worker shares Render Free web dyno; upgrade to dedicated worker or managed queue when job volume grows
 @Injectable()
 export class PostgresJobQueueService implements JobQueue, OnModuleInit, OnModuleDestroy {
@@ -211,6 +223,10 @@ export class PostgresJobQueueService implements JobQueue, OnModuleInit, OnModule
             lockedAt: null,
             lockedBy: null,
             lastError: null,
+            // Scrub email bodies containing raw single-use verify/reset tokens after delivery
+            ...(job.jobType === 'email.send'
+              ? { payload: redactEmailPayload(job.payload) }
+              : {}),
           },
         });
       } catch (err) {
@@ -233,6 +249,9 @@ export class PostgresJobQueueService implements JobQueue, OnModuleInit, OnModule
         lockedAt: null,
         lockedBy: null,
         lastError: redactError(err),
+        ...(isDeadLetter && job.jobType === 'email.send'
+          ? { payload: redactEmailPayload(job.payload) }
+          : {}),
       },
     });
   }

@@ -139,9 +139,69 @@ async function seedRbacAndUsers() {
   }
 }
 
+async function seedShippingLocations() {
+  const provinces = [
+    { id: 202, name: 'TP. Hồ Chí Minh', code: 'HCM' },
+    { id: 201, name: 'Hà Nội', code: 'HN' },
+    { id: 203, name: 'Đà Nẵng', code: 'DN' },
+  ];
+  for (const p of provinces) {
+    await prisma.shippingProvince.upsert({
+      where: { id: p.id },
+      update: { name: p.name, code: p.code, isActive: true, syncedAt: new Date() },
+      create: { id: p.id, name: p.name, code: p.code, isActive: true },
+    });
+  }
+
+  const districts = [
+    { id: 1442, provinceId: 202, name: 'Quận 1' },
+    { id: 1444, provinceId: 202, name: 'Quận 3' },
+    { id: 1482, provinceId: 201, name: 'Quận Hoàn Kiếm' },
+    { id: 1484, provinceId: 201, name: 'Quận Ba Đình' },
+    { id: 1526, provinceId: 203, name: 'Quận Hải Châu' },
+  ];
+  for (const d of districts) {
+    await prisma.shippingDistrict.upsert({
+      where: { id: d.id },
+      update: { provinceId: d.provinceId, name: d.name, isActive: true, syncedAt: new Date() },
+      create: { id: d.id, provinceId: d.provinceId, name: d.name, isActive: true },
+    });
+  }
+
+  const wards = [
+    { code: '20101', provinceId: 202, districtId: 1442, name: 'Phường Bến Nghé' },
+    { code: '20102', provinceId: 202, districtId: 1442, name: 'Phường Bến Thành' },
+    { code: '20301', provinceId: 202, districtId: 1444, name: 'Phường Võ Thị Sáu' },
+    { code: '1A0101', provinceId: 201, districtId: 1482, name: 'Phường Hàng Trống' },
+    { code: '1A0201', provinceId: 201, districtId: 1484, name: 'Phường Điện Biên' },
+    { code: '40101', provinceId: 203, districtId: 1526, name: 'Phường Hải Châu 1' },
+  ];
+  for (const w of wards) {
+    await prisma.shippingWard.upsert({
+      where: { code: w.code },
+      update: {
+        provinceId: w.provinceId,
+        districtId: w.districtId,
+        name: w.name,
+        isActive: true,
+        syncedAt: new Date(),
+      },
+      create: {
+        code: w.code,
+        provinceId: w.provinceId,
+        districtId: w.districtId,
+        name: w.name,
+        isActive: true,
+      },
+    });
+  }
+}
+
 async function main() {
   // 0. RBAC 6 roles, permissions & demo users
   await seedRbacAndUsers();
+  // 0.5. Baseline GHN master locations (NEW_2_LEVEL + LEGACY_3_LEVEL fallback)
+  await seedShippingLocations();
 
   // 1. Categories (2-level hierarchy)
   const categories = [
