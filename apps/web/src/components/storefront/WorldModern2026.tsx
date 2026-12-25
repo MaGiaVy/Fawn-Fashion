@@ -534,7 +534,12 @@ export function WorldModern2026() {
             <div className="flex flex-wrap items-center gap-gutter-sm pt-gutter-sm">
               <button
                 type="button"
-                onClick={(e) => addToCart(activeSpotProduct.id, 'M', e.currentTarget)}
+                onClick={(e) =>
+                  addToCart(activeSpotProduct.id, 'M', e.currentTarget, {
+                    slug: activeSpotProduct.slug,
+                    preferredColorSlug: activeSpotProduct.preferredColorSlug,
+                  })
+                }
                 className="flex-1 bg-ink px-gutter-md py-gutter-md font-label text-label-lg uppercase text-on-ink transition-colors hover:bg-muted"
               >
                 {recentlyAddedIds[activeSpotProduct.id]
@@ -628,11 +633,14 @@ export function WorldModern2026() {
                   </button>
                   <button
                     type="button"
-                    onClick={(e) => addToCart(product.id, 'M', e.currentTarget)}
+                    onClick={(e) =>
+                      addToCart(product.id, 'M', e.currentTarget, {
+                        slug: product.slug,
+                        preferredColorSlug: product.preferredColorSlug,
+                      })
+                    }
                     className={`absolute bottom-0 left-0 right-0 py-2.5 font-label text-label-md uppercase transition-transform duration-300 sm:translate-y-full sm:group-hover:translate-y-0 ${
-                      justAdded
-                        ? 'translate-y-0 bg-primary text-on-primary'
-                        : 'bg-ink text-on-ink hover:bg-muted'
+                      justAdded ? 'translate-y-0 bg-primary text-on-primary' : 'bg-ink text-on-ink hover:bg-muted'
                     }`}
                   >
                     {justAdded ? 'ĐÃ THÊM ✓' : 'THÊM NHANH · SIZE M'}

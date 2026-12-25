@@ -66,7 +66,7 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
   const searchParams = useSearchParams();
   const returnUrl = sanitizeReturnUrl(searchParams.get('returnUrl'));
 
-  const { era, switchEra, summary } = useStorefront();
+  const { era, switchEra, summary, refreshCart } = useStorefront();
   const isClassic = era === 'classic';
 
   const [tab, setTab] = useState<AuthTab>(initialTab);
@@ -208,10 +208,15 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
         remember_me: rememberMe,
       });
       setCurrentUser(session.user);
+      await refreshCart();
+      const mergeNotes =
+        session.cart_merge_result?.warnings
+          ?.map((w) => w.message)
+          .join(' ') ?? '';
       setAlert({
         type: 'success',
         title: 'Đăng nhập thành công',
-        desc: `Chào mừng ${session.user.full_name} trở lại Fawn Atelier.`,
+        desc: `Chào mừng ${session.user.full_name} trở lại Fawn Atelier.${mergeNotes ? ` ${mergeNotes}` : ''}`,
       });
       if (returnUrl !== '/login' && returnUrl !== '/register') {
         router.push(returnUrl);

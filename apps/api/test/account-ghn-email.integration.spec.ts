@@ -7,6 +7,7 @@ import * as cookieParser from 'cookie-parser';
 import * as request from 'supertest';
 import { AuthController } from '../src/auth/auth.controller';
 import { AuthService, hashAuthToken } from '../src/auth/auth.service';
+import { CartService } from '../src/cart/cart.service';
 import { JwtAuthGuard } from '../src/auth/jwt-auth.guard';
 import { hashPassword } from '../src/auth/password-policy';
 import { PermissionsGuard } from '../src/auth/permissions.guard';
@@ -767,6 +768,7 @@ async function createIssue4HttpApp(customGhnClient?: GhnLocationClient) {
       { provide: APP_GUARD, useClass: ThrottlerGuard },
       { provide: PrismaService, useValue: store.prisma },
       { provide: JOB_QUEUE, useValue: jobQueue },
+      { provide: CartService, useValue: { mergeGuestCartToUser: jest.fn().mockResolvedValue({ merged: false, merged_items_count: 0, cart: { cart_id: null, anonymous_session_id: null, items: [], applied_coupons: [], coupon_messages: [], summary: { selected_items_count:0, selected_total_qty:0, subtotal:0, product_discount:0, shipping_discount:0, estimated_total:0, has_blocking_issues:false, has_price_changes:false } }, warnings: [] }) } },
       { provide: STORAGE_PROVIDER, useValue: new CloudinaryStorageAdapter() },
       { provide: GHN_LOCATION_CLIENT, useValue: customGhnClient ?? defaultGhnClient },
     ],

@@ -46,7 +46,7 @@ function flattenCategories(nodes: CategoryNode[], depth = 0): Array<{ node: Cate
 export function CatalogPageClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { era, favs, toggleFav, switchEra } = useStorefront();
+  const { era, favs, toggleFav, switchEra, addToCart, recentlyAddedIds } = useStorefront();
   const isClassic = era === 'classic';
 
   // URL-synced filter state (FR-SRC-08)
@@ -820,11 +820,30 @@ export function CatalogPageClient() {
                           <span className="font-mono text-mono-md tabular-price">
                             {renderPrice(item)}
                           </span>
+                          <button
+                            type="button"
+                            disabled={!item.in_stock}
+                            onClick={(e) =>
+                              addToCart(item.id, 'M', e.currentTarget, {
+                                name: item.name,
+                                price: item.min_price,
+                                img: item.primary_image_url ?? '/images/look_blazer_sand.jpg',
+                                slug: item.slug,
+                              })
+                            }
+                            className={`px-3 py-1 font-label text-[11px] uppercase disabled:cursor-not-allowed disabled:opacity-40 ${
+                              isClassic
+                                ? 'bg-primary text-on-primary'
+                                : 'bg-ink text-on-ink hover:bg-muted'
+                            }`}
+                          >
+                            {recentlyAddedIds[item.id] ? 'ĐÃ THÊM ✓' : '+ Giỏ'}
+                          </button>
                           <Link
                             href={`/products/${item.slug}`}
                             className={`px-3 py-1 font-label text-[11px] uppercase ${
                               isClassic
-                                ? 'bg-primary text-on-primary'
+                                ? 'border border-roast text-roast hover:bg-cream'
                                 : 'border border-ink hover:bg-ink hover:text-on-ink'
                             }`}
                           >
@@ -869,6 +888,31 @@ export function CatalogPageClient() {
                           }`}
                         >
                           {isFav ? '♥' : '♡'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!item.in_stock}
+                          onClick={(e) =>
+                            addToCart(item.id, 'M', e.currentTarget, {
+                              name: item.name,
+                              price: item.min_price,
+                              img: item.primary_image_url ?? '/images/look_blazer_sand.jpg',
+                              slug: item.slug,
+                            })
+                          }
+                          className={`absolute bottom-0 left-0 right-0 py-2 font-label text-[11px] uppercase transition-transform duration-300 disabled:cursor-not-allowed disabled:opacity-45 sm:translate-y-full sm:group-hover:translate-y-0 ${
+                            recentlyAddedIds[item.id]
+                              ? 'translate-y-0 bg-primary text-on-primary'
+                              : isClassic
+                                ? 'bg-primary text-on-primary hover:bg-primary-deep'
+                                : 'bg-ink text-on-ink hover:bg-muted'
+                          }`}
+                        >
+                          {recentlyAddedIds[item.id]
+                            ? 'ĐÃ THÊM ✓'
+                            : item.in_stock
+                              ? 'Thêm vào giỏ'
+                              : 'Hết hàng'}
                         </button>
                       </div>
 

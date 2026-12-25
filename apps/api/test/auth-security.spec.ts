@@ -8,6 +8,7 @@ import {
   MAX_FAILED_LOGINS,
   REFRESH_COOKIE_NAME,
 } from '../src/auth/auth.service';
+import { CartService } from '../src/cart/cart.service';
 import type { AuthenticatedRequest, AuthenticatedUser } from '../src/auth/auth.types';
 import { getJwtAccessSecret, JwtAuthGuard } from '../src/auth/jwt-auth.guard';
 import {
@@ -434,7 +435,8 @@ describe('Auth Core, Lockout (429), Refresh Rotation/Reuse, RBAC 6 Roles & Anti-
     it('rejects POST /auth/refresh without X-Requested-With CSRF header (403)', async () => {
       const { prisma } = createInMemoryAuthPrisma();
       const { queue } = createMockJobQueue();
-      const controller = new AuthController(new AuthService(prisma, queue));
+      const mockCart = { mergeGuestCartToUser: jest.fn().mockResolvedValue({ merged: false, merged_items_count: 0, cart: { cart_id: null, anonymous_session_id: null, items: [], applied_coupons: [], coupon_messages: [], summary: { selected_items_count:0, selected_total_qty:0, subtotal:0, product_discount:0, shipping_discount:0, estimated_total:0, has_blocking_issues:false, has_price_changes:false } }, warnings: [] }) } as unknown as CartService;
+    const controller = new AuthController(new AuthService(prisma, queue), mockCart);
 
       const req = {
         headers: {},

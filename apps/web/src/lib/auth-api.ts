@@ -11,6 +11,11 @@ export interface AuthSessionData {
   access_token: string;
   expires_in: number;
   user: AuthUser;
+  cart_merge_result?: {
+    merged: boolean;
+    merged_items_count: number;
+    warnings: Array<{ sku: string; code: string; message: string }>;
+  };
 }
 
 export interface RegisterResponseData {

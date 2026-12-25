@@ -34,6 +34,7 @@ import { AdminCategoriesController } from '../src/catalog/categories.controller'
 import { CategoriesService } from '../src/catalog/categories.service';
 import { WishlistController } from '../src/catalog/wishlist.controller';
 import { WishlistService } from '../src/catalog/wishlist.service';
+import { CartService } from '../src/cart/cart.service';
 import {
   JOB_QUEUE,
   type EnqueueJobInput,
@@ -405,6 +406,31 @@ async function createTestHttpApp() {
     remove: jest.fn().mockResolvedValue({ product_id: 'prod-1', removed: true }),
   };
 
+  const mockCart = {
+    mergeGuestCartToUser: jest.fn().mockResolvedValue({
+      merged: false,
+      merged_items_count: 0,
+      cart: {
+        cart_id: 'cart-1',
+        anonymous_session_id: null,
+        items: [],
+        applied_coupons: [],
+        coupon_messages: [],
+        summary: {
+          selected_items_count: 0,
+          selected_total_qty: 0,
+          subtotal: 0,
+          product_discount: 0,
+          shipping_discount: 0,
+          estimated_total: 0,
+          has_blocking_issues: false,
+          has_price_changes: false,
+        },
+      },
+      warnings: [],
+    }),
+  };
+
   const moduleRef = await Test.createTestingModule({
     imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }])],
     controllers: [
@@ -428,6 +454,7 @@ async function createTestHttpApp() {
       { provide: CategoriesService, useValue: mockCategories },
       { provide: AttributesService, useValue: mockAttributes },
       { provide: WishlistService, useValue: mockWishlist },
+      { provide: CartService, useValue: mockCart },
       { provide: STORAGE_PROVIDER, useValue: new CloudinaryStorageAdapter() },
     ],
   }).compile();

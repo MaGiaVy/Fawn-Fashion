@@ -1,8 +1,12 @@
+import { ProductsService } from '../src/catalog/products.service';
+import { CategoriesService } from '../src/catalog/categories.service';
+import { CouponService } from '../src/coupon/coupon.service';
 import { MockEmailAdapter } from '../src/email/mock-email.adapter';
 import { HealthController } from '../src/health/health.controller';
 import { InventoryService } from '../src/inventory/inventory.service';
 import { PostgresJobQueueService } from '../src/job-queue/postgres-job-queue.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { CloudinaryStorageAdapter } from '../src/storage/cloudinary-storage.adapter';
 
 const runIntegration = Boolean(process.env.DATABASE_URL);
 const describeIfDb = runIntegration ? describe : describe.skip;
@@ -152,5 +156,161 @@ describeIfDb('PostgreSQL integration (health, extensions, job_queue)', () => {
         prisma.$executeRaw`DELETE FROM inventory_transactions WHERE id = ${latestTx.id}`,
       ).rejects.toThrow();
     }
+  });
+
+  it('TC-EDGE-08: real PostgreSQL concurrent coupon last-slot race, per-customer advisory lock & releaseUsage', async () => {
+    const categories = new CategoriesService(prisma);
+    const products = new ProductsService(
+      prisma,
+      categories,
+      new CloudinaryStorageAdapter(),
+    );
+    const couponService = new CouponService(prisma, products);
+
+    const catId = '01950000-0000-7000-8999-000000000001';
+    const prodId = '01950000-0000-7000-8999-000000000002';
+    const varId = '01950000-0000-7000-8999-000000000003';
+    const userAId = '01950000-0000-7000-8999-000000000011';
+    const userBId = '01950000-0000-7000-8999-000000000012';
+
+    await prisma.category.upsert({
+      where: { id: catId },
+      update: { isActive: true, deletedAt: null, materializedPath: `/${catId}/` },
+      create: {
+        id: catId,
+        name: 'Danh mục Test Edge08',
+        slug: 'cat-test-edge08',
+        level: 0,
+        materializedPath: `/${catId}/`,
+        isActive: true,
+      },
+    });
+    await prisma.product.upsert({
+      where: { id: prodId },
+      update: { status: 'ACTIVE', deletedAt: null, basePrice: 600_000n },
+      create: {
+        id: prodId,
+        categoryId: catId,
+        styleCode: 'FW-EDGE-08',
+        name: 'Sản phẩm Test Edge08',
+        slug: 'sp-test-edge08',
+        basePrice: 600_000n,
+        minPrice: 600_000n,
+        maxPrice: 600_000n,
+        status: 'ACTIVE',
+      },
+    });
+    await prisma.productVariant.upsert({
+      where: { id: varId },
+      update: { isActive: true, deletedAt: null },
+      create: {
+        id: varId,
+        productId: prodId,
+        sku: 'FW-EDGE-08-DEF',
+        variantLabel: 'Mặc định',
+        attributeSignature: 'DEFAULT',
+        isDefault: true,
+        isActive: true,
+      },
+    });
+    await prisma.user.upsert({
+      where: { id: userAId },
+      update: { status: 'ACTIVE', deletedAt: null },
+      create: {
+        id: userAId,
+        email: 'edge08-a@fawn.vn',
+        passwordHash: '$2b$12$testonlypasswordhashforintegration00000000000000000000',
+        fullName: 'Edge08 User A',
+        status: 'ACTIVE',
+      },
+    });
+    await prisma.user.upsert({
+      where: { id: userBId },
+      update: { status: 'ACTIVE', deletedAt: null },
+      create: {
+        id: userBId,
+        email: 'edge08-b@fawn.vn',
+        passwordHash: '$2b$12$testonlypasswordhashforintegration00000000000000000000',
+        fullName: 'Edge08 User B',
+        status: 'ACTIVE',
+      },
+    });
+
+    const couponId = '01950000-0000-7000-b999-000000000001';
+    await prisma.couponUsage.deleteMany({ where: { couponId } });
+    await prisma.coupon.upsert({
+      where: { id: couponId },
+      update: {
+        usedCount: 0,
+        maxUses: 1,
+        maxUsesPerCustomer: 1,
+        status: 'ACTIVE',
+        startsAt: new Date(Date.now() - 60_000),
+        endsAt: new Date(Date.now() + 3_600_000),
+      },
+      create: {
+        id: couponId,
+        code: 'EDGELAST1',
+        name: 'Last Slot Test',
+        discountType: 'FIXED_AMOUNT',
+        discountValue: 50_000n,
+        minOrderAmount: 0n,
+        scopeType: 'ALL_SHOP',
+        maxUses: 1,
+        usedCount: 0,
+        maxUsesPerCustomer: 1,
+        isPublic: false,
+        status: 'ACTIVE',
+        startsAt: new Date(Date.now() - 60_000),
+        endsAt: new Date(Date.now() + 3_600_000),
+      },
+    });
+
+    const orderA = '01950000-0000-7000-d999-000000000001';
+    const orderB = '01950000-0000-7000-d999-000000000002';
+
+    const results = await Promise.allSettled([
+      prisma.$transaction((tx) =>
+        couponService.beginUsage(tx, {
+          couponCode: 'EDGELAST1',
+          userId: userAId,
+          orderId: orderA,
+          items: [{ sku_id: varId, quantity: 1 }],
+        }),
+      ),
+      prisma.$transaction((tx) =>
+        couponService.beginUsage(tx, {
+          couponCode: 'EDGELAST1',
+          userId: userBId,
+          orderId: orderB,
+          items: [{ sku_id: varId, quantity: 1 }],
+        }),
+      ),
+    ]);
+
+    const succeeded = results.filter((r) => r.status === 'fulfilled');
+    const failed = results.filter((r) => r.status === 'rejected');
+    expect(succeeded).toHaveLength(1);
+    expect(failed).toHaveLength(1);
+
+    const afterConsume = await prisma.coupon.findUniqueOrThrow({
+      where: { id: couponId },
+    });
+    expect(afterConsume.usedCount).toBe(1);
+    expect(afterConsume.status).toBe('DEPLETED');
+
+    const usageRow = await prisma.couponUsage.findFirstOrThrow({
+      where: { couponId, status: 'APPLIED' },
+    });
+    expect(Number(usageRow.discountAmount)).toBe(50_000);
+
+    await prisma.$transaction((tx) =>
+      couponService.releaseUsage(tx, usageRow.orderId),
+    );
+    const afterRelease = await prisma.coupon.findUniqueOrThrow({
+      where: { id: couponId },
+    });
+    expect(afterRelease.usedCount).toBe(0);
+    expect(afterRelease.status).toBe('ACTIVE');
   });
 });

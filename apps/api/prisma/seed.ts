@@ -38,6 +38,8 @@ const IDS = {
   prodTrenchHeritage: '01950000-0000-7000-8000-000000001004',
   prodToteCanvas: '01950000-0000-7000-8000-000000001005',
   prodSilkScarf: '01950000-0000-7000-8000-000000001006',
+  couponFawn1968: '01950000-0000-7000-b000-000000001968',
+  couponFawn10: '01950000-0000-7000-b000-000000002026',
 };
 
 async function seedRbacAndUsers() {
@@ -634,7 +636,67 @@ async function main() {
     }
   }
 
-  console.log('Seeded Fawn catalog, RBAC & default warehouse inventory.');
+  // 6. Baseline Coupons (Issue #7: FAWN1968 freeship + FAWN10 percentage discount)
+  const coupons = [
+    {
+      id: IDS.couponFawn1968,
+      code: 'FAWN1968',
+      name: 'Miễn phí giao hàng Di sản Fawn 1968',
+      description: 'Hỗ trợ phí vận chuyển tối đa 50.000₫ cho đơn từ 500.000₫ (có thể cộng dồn với 1 mã giảm giá hàng).',
+      discountType: 'FREE_SHIPPING' as const,
+      discountValue: 0n,
+      maxDiscountAmount: 50_000n,
+      minOrderAmount: 500_000n,
+      scopeType: 'ALL_SHOP' as const,
+      maxUses: 1000,
+      maxUsesPerCustomer: 3,
+      isPublic: true,
+      status: 'ACTIVE' as const,
+      startsAt: new Date('2026-01-01T00:00:00.000Z'),
+      endsAt: new Date('2028-12-31T23:59:59.000Z'),
+    },
+    {
+      id: IDS.couponFawn10,
+      code: 'FAWN10',
+      name: 'Ưu đãi 10% Bộ sưu tập Hai Thời Đại',
+      description: 'Giảm 10% tối đa 250.000₫ cho đơn hàng từ 1.000.000₫ trên toàn cửa hàng.',
+      discountType: 'PERCENTAGE' as const,
+      discountValue: 10n,
+      maxDiscountAmount: 250_000n,
+      minOrderAmount: 1_000_000n,
+      scopeType: 'ALL_SHOP' as const,
+      maxUses: 500,
+      maxUsesPerCustomer: 2,
+      isPublic: true,
+      status: 'ACTIVE' as const,
+      startsAt: new Date('2026-01-01T00:00:00.000Z'),
+      endsAt: new Date('2028-12-31T23:59:59.000Z'),
+    },
+  ];
+
+  for (const cp of coupons) {
+    const existingCoupon = await prisma.coupon.findFirst({
+      where: { code: cp.code, deletedAt: null },
+    });
+    if (!existingCoupon) {
+      await prisma.coupon.create({ data: cp });
+    } else {
+      await prisma.coupon.update({
+        where: { id: existingCoupon.id },
+        data: {
+          name: cp.name,
+          description: cp.description,
+          maxDiscountAmount: cp.maxDiscountAmount,
+          minOrderAmount: cp.minOrderAmount,
+          isPublic: cp.isPublic,
+          status: cp.status,
+          endsAt: cp.endsAt,
+        },
+      });
+    }
+  }
+
+  console.log('Seeded Fawn catalog, RBAC, default warehouse inventory & FAWN1968 coupons.');
 }
 
 main()

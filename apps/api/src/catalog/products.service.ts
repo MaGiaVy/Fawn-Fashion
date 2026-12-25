@@ -99,6 +99,21 @@ export interface AttachProductImageInput {
   file_size_bytes?: number | null;
 }
 
+export interface CatalogVariantForCart {
+  variantId: string;
+  sku: string;
+  variantLabel: string;
+  productId: string;
+  productName: string;
+  productSlug: string;
+  categoryId: string;
+  categoryIds: string[];
+  currentPrice: number;
+  compareAtPrice: number | null;
+  thumbnailUrl: string | null;
+  isPurchasable: boolean;
+}
+
 @Injectable()
 export class ProductsService {
   constructor(
@@ -1354,5 +1369,129 @@ export class ProductsService {
       await tx.product.delete({ where: { id } });
     });
     return { deleted: true, id };
+  }
+
+  /**
+   * Public cross-module lookup for CartModule and CouponModule (tech_spec.md §2.2.A).
+   * Enforces soft-delete (deletedAt: null) across Variant, Product, and full 3-level Category materialized_path.
+   */
+  async findVariantsForCart(
+    variantIds: string[],
+    tx?: Prisma.TransactionClient,
+  ): Promise<Map<string, CatalogVariantForCart>> {
+    const uniqueIds = Array.from(new Set(variantIds.filter(Boolean)));
+    const result = new Map<string, CatalogVariantForCart>();
+    if (uniqueIds.length === 0) return result;
+
+    const client = tx ?? this.prisma;
+    const rows = await client.productVariant.findMany({
+      where: { id: { in: uniqueIds } },
+      include: {
+        attributeValues: {
+          include: {
+            attributeValue: {
+              include: { attribute: true },
+            },
+          },
+          orderBy: {
+            attributeValue: { attribute: { sortOrder: 'asc' } },
+          },
+        },
+        product: {
+          include: {
+            category: {
+              select: {
+                id: true,
+                isActive: true,
+                deletedAt: true,
+                materializedPath: true,
+              },
+            },
+            images: {
+              orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+              select: {
+                imageUrl: true,
+                colorAttributeValueId: true,
+                isPrimary: true,
+                sortOrder: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const ancestorIds = Array.from(
+      new Set(
+        rows.flatMap((r) =>
+          r.product.category
+            ? r.product.category.materializedPath.split('/').filter(Boolean)
+            : [],
+        ),
+      ),
+    );
+
+    const activeAncestors = ancestorIds.length
+      ? await client.category.findMany({
+          where: { id: { in: ancestorIds }, deletedAt: null, isActive: true },
+          select: { id: true },
+        })
+      : [];
+    const activeCatSet = new Set(activeAncestors.map((c) => c.id));
+
+    for (const row of rows) {
+      const cat = row.product.category;
+      const rawChain = cat ? cat.materializedPath.split('/').filter(Boolean) : [];
+      const allAncestorsActive =
+        rawChain.length > 0 && rawChain.every((cid) => activeCatSet.has(cid));
+      const isPurchasable =
+        row.deletedAt === null &&
+        row.isActive &&
+        row.product.deletedAt === null &&
+        row.product.status === 'ACTIVE' &&
+        cat !== null &&
+        cat.deletedAt === null &&
+        cat.isActive &&
+        allAncestorsActive;
+
+      const attrParts = row.attributeValues
+        .map((av) => av.attributeValue.value)
+        .filter(Boolean);
+      const variantLabel =
+        attrParts.length > 0 ? attrParts.join(' / ') : row.variantLabel || 'Mặc định';
+
+      const currentPrice = Number(row.priceOverride ?? row.product.basePrice);
+      const rawCompare = row.compareAtPriceOverride ?? row.product.baseCompareAtPrice;
+      const compareAtPrice =
+        rawCompare !== null && Number(rawCompare) > currentPrice
+          ? Number(rawCompare)
+          : null;
+
+      const colorAttrValId =
+        row.attributeValues.find((av) => av.attributeValue.attribute.code === 'color')
+          ?.attributeValueId ?? null;
+      const colorMatchedImg = colorAttrValId
+        ? row.product.images.find((img) => img.colorAttributeValueId === colorAttrValId)
+        : undefined;
+      const thumbnailUrl =
+        colorMatchedImg?.imageUrl ?? row.product.images[0]?.imageUrl ?? null;
+
+      result.set(row.id, {
+        variantId: row.id,
+        sku: row.sku,
+        variantLabel,
+        productId: row.productId,
+        productName: row.product.name,
+        productSlug: row.product.slug,
+        categoryId: row.product.categoryId,
+        categoryIds: rawChain.filter((cid) => activeCatSet.has(cid)),
+        currentPrice,
+        compareAtPrice,
+        thumbnailUrl,
+        isPurchasable,
+      });
+    }
+
+    return result;
   }
 }

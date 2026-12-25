@@ -28,6 +28,11 @@ import {
 import type { AuthenticatedRequest, AuthenticatedUser } from './auth.types';
 import { CurrentUser } from './decorators';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { CartService } from '../cart/cart.service';
+import {
+  clearAnonymousSessionCookie,
+  extractAnonymousSessionId,
+} from '../cart/cart.types';
 
 export class RegisterDto {
   @IsString()
@@ -162,7 +167,10 @@ function shouldClearRefreshCookieOnError(err: unknown): boolean {
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly cartService: CartService,
+  ) {}
 
   @Post('register')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
@@ -225,10 +233,25 @@ export class AuthController {
   ) {
     const result = await this.auth.login(dto, extractRequestMeta(req));
     setRefreshCookie(res, result.refreshToken, result.refreshMaxAgeMs);
+
+    const { anonId, hadInvalidCookie } = extractAnonymousSessionId(req);
+    const cartMergeResult = await this.cartService.mergeGuestCartToUser(
+      result.user.id,
+      anonId,
+    );
+    if (anonId || hadInvalidCookie) {
+      clearAnonymousSessionCookie(res);
+    }
+
     return okResponse({
       access_token: result.accessToken,
       expires_in: result.expiresIn,
       user: result.user,
+      cart_merge_result: {
+        merged: cartMergeResult.merged,
+        merged_items_count: cartMergeResult.merged_items_count,
+        warnings: cartMergeResult.warnings,
+      },
     });
   }
 

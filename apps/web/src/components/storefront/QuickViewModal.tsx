@@ -16,8 +16,8 @@ export function QuickViewModal() {
     quickViewId,
     favs,
     closeQuickView,
-    addToCart,
     toggleFav,
+    addToCart,
   } = useStorefront();
 
   const [size, setSize] = useState<ProductSize>('M');
@@ -131,7 +131,10 @@ export function QuickViewModal() {
                 <button
                   type="button"
                   onClick={(e) => {
-                    addToCart(product.id, size, e.currentTarget);
+                    addToCart(product.id, size, e.currentTarget, {
+                      slug: product.slug,
+                      preferredColorSlug: product.preferredColorSlug,
+                    });
                     closeQuickView();
                   }}
                   className={`flex-1 py-gutter-md font-label text-label-lg uppercase transition-colors ${
@@ -140,7 +143,7 @@ export function QuickViewModal() {
                       : 'bg-ink text-on-ink hover:bg-muted'
                   }`}
                 >
-                  Thêm vào giỏ · Size {size}
+                  Thêm vào giỏ · {size}
                 </button>
                 <button
                   type="button"

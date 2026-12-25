@@ -374,7 +374,12 @@ export function WorldClassic1968() {
                 <div className="flex items-center gap-gutter-xs pt-gutter-xs">
                   <button
                     type="button"
-                    onClick={(e) => addToCart(product.id, 'M', e.currentTarget)}
+                    onClick={(e) =>
+                      addToCart(product.id, 'M', e.currentTarget, {
+                        slug: product.slug,
+                        preferredColorSlug: product.preferredColorSlug,
+                      })
+                    }
                     className="flex-1 bg-primary py-gutter-sm font-label text-label-lg uppercase text-on-primary transition-colors hover:bg-primary-deep"
                   >
                     Chọn mua

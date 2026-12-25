@@ -6,6 +6,8 @@ export type ProductSize = 'S' | 'M' | 'L' | 'May đo';
 
 export interface StorefrontProduct {
   id: string;
+  slug: string;
+  preferredColorSlug?: string;
   num: string;
   name: string;
   price: number;
@@ -24,6 +26,8 @@ export interface CartItemMeta {
   img: string;
   sku?: string;
   variantLabel?: string;
+  slug?: string;
+  preferredColorSlug?: string;
 }
 
 export interface CartItem extends Partial<CartItemMeta> {
@@ -56,6 +60,8 @@ export const CATEGORY_TABS: { id: CategoryFilter; label: string }[] = [
 export const FAWN_PRODUCTS: StorefrontProduct[] = [
   {
     id: 'p1',
+    slug: 'blazer-da-cat',
+    preferredColorSlug: 'cat',
     num: '01',
     name: 'Blazer Dạ Cát',
     price: 2_450_000,
@@ -69,6 +75,7 @@ export const FAWN_PRODUCTS: StorefrontProduct[] = [
   },
   {
     id: 'p2',
+    slug: 'chan-vay-hoa-tiet',
     num: '02',
     name: 'Chân Váy Họa Tiết',
     price: 1_650_000,
@@ -82,6 +89,7 @@ export const FAWN_PRODUCTS: StorefrontProduct[] = [
   },
   {
     id: 'p3',
+    slug: 'vest-nga-co-dien',
     num: '03',
     name: 'Vest Ngà Cổ Điển',
     price: 1_890_000,
@@ -95,6 +103,7 @@ export const FAWN_PRODUCTS: StorefrontProduct[] = [
   },
   {
     id: 'p4',
+    slug: 'mang-to-di-san',
     num: '04',
     name: 'Măng-tô Di Sản',
     price: 3_290_000,
@@ -108,6 +117,7 @@ export const FAWN_PRODUCTS: StorefrontProduct[] = [
   },
   {
     id: 'p5',
+    slug: 'tui-tote-canvas-di-san',
     num: '05',
     name: 'Áo Sơ Mi Lụa Ngà',
     price: 1_350_000,
@@ -121,6 +131,8 @@ export const FAWN_PRODUCTS: StorefrontProduct[] = [
   },
   {
     id: 'p6',
+    slug: 'blazer-da-cat',
+    preferredColorSlug: 'den',
     num: '06',
     name: 'Blazer Đen Tuyền',
     price: 2_590_000,

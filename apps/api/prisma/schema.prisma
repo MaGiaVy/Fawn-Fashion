@@ -73,6 +73,9 @@ model User {
   assignedRoles         UserRole[]             @relation("UserRoleAssigner")
   wishlistItems         WishlistItem[]
   inventoryTransactions InventoryTransaction[]
+  carts                 Cart[]
+  couponUsages          CouponUsage[]
+  createdCoupons        Coupon[]               @relation("CouponCreatedBy")
 
   @@index([status, createdAt(sort: Desc)], map: "idx_users_status_created")
   @@map("users")
@@ -340,6 +343,7 @@ model ProductVariant {
   inventoryItems        InventoryItem[]
   stockReservations     StockReservation[]
   inventoryTransactions InventoryTransaction[]
+  cartItems             CartItem[]
 
   @@index([productId, isActive], map: "idx_product_variants_product_active")
   @@map("product_variants")
@@ -546,4 +550,154 @@ model ShippingWard {
   @@index([provinceId], map: "idx_shipping_wards_province")
   @@index([districtId], map: "idx_shipping_wards_district")
   @@map("shipping_wards")
+}
+
+// ============================================================================
+// GROUP 4: CART (carts, cart_items) — Issue #7
+// Spec: docs/database_spec.md (§4.1-§4.2), docs/srs/04-cart-and-promotion.md
+// ============================================================================
+
+enum CartStatus {
+  ACTIVE
+  MERGED
+  ABANDONED
+
+  @@map("cart_status_enum")
+}
+
+model Cart {
+  id                  String     @id @db.Uuid
+  userId              String?    @map("user_id") @db.Uuid
+  anonymousSessionId  String?    @map("anonymous_session_id") @db.Uuid
+  status              CartStatus @default(ACTIVE)
+  appliedDiscountCode String?    @map("applied_discount_code") @db.VarChar(40)
+  appliedFreeshipCode String?    @map("applied_freeship_code") @db.VarChar(40)
+  expiresAt           DateTime?  @map("expires_at") @db.Timestamptz
+  createdAt           DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+
+  user  User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+
+  @@index([expiresAt], map: "idx_carts_anon_expires")
+  @@map("carts")
+}
+
+model CartItem {
+  id                String   @id @db.Uuid
+  cartId            String   @map("cart_id") @db.Uuid
+  variantId         String   @map("variant_id") @db.Uuid
+  quantity          Int      @default(1)
+  unitPriceAtAdded  BigInt   @map("unit_price_at_added")
+  isSelected        Boolean  @default(true) @map("is_selected")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  cart    Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, variantId], map: "uq_cart_items_cart_variant")
+  @@index([variantId], map: "idx_cart_items_variant_id")
+  @@map("cart_items")
+}
+
+// ============================================================================
+// GROUP 8: COUPONS (coupons, coupon_scopes, coupon_usages) — Issue #7
+// Spec: docs/database_spec.md (§8.1-§8.2), docs/srs/04-cart-and-promotion.md
+// ============================================================================
+
+enum CouponDiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+  FREE_SHIPPING
+
+  @@map("coupon_discount_type_enum")
+}
+
+enum CouponScopeType {
+  ALL_SHOP
+  SPECIFIC_CATEGORIES
+  SPECIFIC_PRODUCTS
+
+  @@map("coupon_scope_type_enum")
+}
+
+enum CouponStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  DEPLETED
+  EXPIRED
+  CANCELLED
+
+  @@map("coupon_status_enum")
+}
+
+enum CouponUsageStatus {
+  APPLIED
+  RELEASED
+
+  @@map("coupon_usage_status_enum")
+}
+
+model Coupon {
+  id                  String             @id @db.Uuid
+  code                String             @db.VarChar(40)
+  name                String             @db.VarChar(150)
+  description         String?            @db.VarChar(500)
+  discountType        CouponDiscountType @map("discount_type")
+  discountValue       BigInt             @map("discount_value")
+  maxDiscountAmount   BigInt?            @map("max_discount_amount")
+  minOrderAmount      BigInt             @default(0) @map("min_order_amount")
+  scopeType           CouponScopeType    @default(ALL_SHOP) @map("scope_type")
+  maxUses             Int?               @map("max_uses")
+  usedCount           Int                @default(0) @map("used_count")
+  maxUsesPerCustomer  Int                @default(1) @map("max_uses_per_customer")
+  isPublic            Boolean            @default(true) @map("is_public")
+  status              CouponStatus       @default(DRAFT)
+  startsAt            DateTime           @map("starts_at") @db.Timestamptz
+  endsAt              DateTime           @map("ends_at") @db.Timestamptz
+  createdBy           String?            @map("created_by") @db.Uuid
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt           DateTime?          @map("deleted_at") @db.Timestamptz
+
+  creator User?         @relation("CouponCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  scopes  CouponScope[]
+  usages  CouponUsage[]
+
+  @@index([status, isPublic, startsAt, endsAt], map: "idx_coupons_public_active")
+  @@map("coupons")
+}
+
+model CouponScope {
+  id         String @id @db.Uuid
+  couponId   String @map("coupon_id") @db.Uuid
+  targetType String @map("target_type") @db.VarChar(20)
+  targetId   String @map("target_id") @db.Uuid
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+
+  @@unique([couponId, targetType, targetId], map: "uq_coupon_scopes_target")
+  @@index([targetType, targetId], map: "idx_coupon_scopes_target")
+  @@map("coupon_scopes")
+}
+
+model CouponUsage {
+  id             String            @id @db.Uuid
+  couponId       String            @map("coupon_id") @db.Uuid
+  userId         String            @map("user_id") @db.Uuid
+  orderId        String            @map("order_id") @db.Uuid
+  discountAmount BigInt            @map("discount_amount")
+  status         CouponUsageStatus @default(APPLIED)
+  usedAt         DateTime          @default(now()) @map("used_at") @db.Timestamptz
+  releasedAt     DateTime?         @map("released_at") @db.Timestamptz
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Restrict)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([couponId, orderId], map: "uq_coupon_usages_coupon_order")
+  @@index([couponId, userId], map: "idx_coupon_usages_coupon_user")
+  @@map("coupon_usages")
 }

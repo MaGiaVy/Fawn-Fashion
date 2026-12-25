@@ -21,6 +21,8 @@ export const PERMISSIONS = {
   INVENTORY_RESTOCK: 'inventory.restock',
   INVENTORY_EXPORT: 'inventory.export',
   WAREHOUSE_MANAGE: 'warehouse.manage',
+  COUPONS_READ: 'coupons.read',
+  COUPONS_MANAGE: 'coupons.manage',
   SHIPPING_CONFIG: 'shipping.config',
   SYSTEM_JOBS_MANAGE: 'system.jobs.manage',
   USERS_CUSTOMER_READ: 'users.customer.read',
@@ -118,6 +120,8 @@ export const PERMISSION_DEFINITIONS: Array<{
   { id: '01950000-0000-7000-7100-000000000024', key: PERMISSIONS.WAREHOUSE_MANAGE, module: 'inventory', description: 'Tạo và cấu hình kho hàng' },
   { id: '01950000-0000-7000-7100-000000000025', key: PERMISSIONS.SYSTEM_JOBS_MANAGE, module: 'system', description: 'Kích hoạt thủ công tác vụ nền đến hạn' },
   { id: '01950000-0000-7000-7100-000000000026', key: PERMISSIONS.SHIPPING_CONFIG, module: 'shipping', description: 'Đồng bộ và cấu hình địa giới hành chính GHN' },
+  { id: '01950000-0000-7000-7100-000000000027', key: PERMISSIONS.COUPONS_READ, module: 'coupons', description: 'Xem danh sách coupon và lịch sử sử dụng' },
+  { id: '01950000-0000-7000-7100-000000000028', key: PERMISSIONS.COUPONS_MANAGE, module: 'coupons', description: 'Tạo, sửa, tạm ngưng và kết thúc coupon' },
 ];
 
 export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
@@ -142,6 +146,8 @@ export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
     PERMISSIONS.DASHBOARD_ORDERS_READ,
     PERMISSIONS.DASHBOARD_INVENTORY_READ,
     PERMISSIONS.AUDIT_LOGS_READ,
+    PERMISSIONS.COUPONS_READ,
+    PERMISSIONS.COUPONS_MANAGE,
   ],
   [ROLE_CODES.WAREHOUSE_MANAGER]: [
     PERMISSIONS.CATALOG_READ,
@@ -156,12 +162,14 @@ export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
     PERMISSIONS.INVENTORY_READ,
     PERMISSIONS.USERS_CUSTOMER_READ,
     PERMISSIONS.DASHBOARD_ORDERS_READ,
+    PERMISSIONS.COUPONS_READ,
   ],
   [ROLE_CODES.CS_STAFF]: [
     PERMISSIONS.CATALOG_READ,
     PERMISSIONS.INVENTORY_READ,
     PERMISSIONS.USERS_CUSTOMER_READ,
     PERMISSIONS.DASHBOARD_ORDERS_READ,
+    PERMISSIONS.COUPONS_READ,
   ],
   [ROLE_CODES.CUSTOMER]: [
     PERMISSIONS.CUSTOMER_SELF_READ,

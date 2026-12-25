@@ -212,6 +212,7 @@ export function ProductDetailClient({ slug }: { slug: string }) {
       img: mainImg?.image_url ?? '/images/look_blazer_sand.jpg',
       sku: activeVariant.sku,
       variantLabel: activeVariant.variant_label,
+      skuId: activeVariant.id,
     });
   };
 
