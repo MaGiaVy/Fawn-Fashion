@@ -82,6 +82,8 @@ model User {
   idempotencyKeys       IdempotencyKey[]
   reconciledPayments    Payment[]              @relation("PaymentReconciler")
   processedRefunds      Refund[]               @relation("RefundProcessor")
+  createdShipments      Shipment[]             @relation("ShipmentCreator")
+  restockedShipments    Shipment[]             @relation("ShipmentRestocker")
 
   @@index([status, createdAt(sort: Desc)], map: "idx_users_status_created")
   @@map("users")
@@ -817,6 +819,7 @@ model Order {
   items         OrderItem[]
   statusHistory OrderStatusHistory[]
   payment       Payment?
+  shipments     Shipment[]
 
   @@unique([userId, idempotencyKey], map: "uq_orders_idempotency_key")
   @@index([userId, createdAt(sort: Desc)], map: "idx_orders_user_created")
@@ -1000,4 +1003,74 @@ model PaymentWebhookLog {
 
   @@index([appTransId, receivedAt(sort: Desc)], map: "idx_pay_webhook_app_trans")
   @@map("payment_webhook_logs")
+}
+
+// ============================================================================
+// GROUP 7 (CONT.): SHIPMENTS, TRACKING EVENTS & WEBHOOK LOGS — Issue #10
+// Reuses shipping_provinces / shipping_districts / shipping_wards from #4.
+// Spec: docs/database_spec.md (§7.2-§7.3), docs/srs/06-payment-and-shipping.md
+// ============================================================================
+
+model Shipment {
+  id                      String         @id @db.Uuid
+  orderId                 String         @map("order_id") @db.Uuid
+  carrier                 String         @default("GHN") @db.VarChar(30)
+  trackingCode            String         @unique(map: "uq_shipments_tracking_code") @map("tracking_code") @db.VarChar(64)
+  status                  ShipmentStatus @default(READY_TO_PICK)
+  weightGrams             Int            @map("weight_grams")
+  codAmount               BigInt         @default(0) @map("cod_amount")
+  actualCarrierFee        BigInt         @default(0) @map("actual_carrier_fee")
+  requiredNote            String         @default("CHOXEMHANGKHONGTHU") @map("required_note") @db.VarChar(40)
+  deliveryAttemptCount    Int            @default(0) @map("delivery_attempt_count") @db.SmallInt
+  carrierIncidentFlag     Boolean        @default(false) @map("carrier_incident_flag")
+  pendingWarehouseRestock Boolean        @default(false) @map("pending_warehouse_restock")
+  restockedAt             DateTime?      @map("restocked_at") @db.Timestamptz
+  restockedBy             String?        @map("restocked_by") @db.Uuid
+  expectedDeliveryAt      DateTime?      @map("expected_delivery_at") @db.Timestamptz
+  pickedUpAt              DateTime?      @map("picked_up_at") @db.Timestamptz
+  deliveredAt             DateTime?      @map("delivered_at") @db.Timestamptz
+  lastSyncedAt            DateTime       @default(now()) @map("last_synced_at") @db.Timestamptz
+  createdBy               String?        @map("created_by") @db.Uuid
+  createdAt               DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt               DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+
+  order          Order                   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  creator        User?                   @relation("ShipmentCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  restocker      User?                   @relation("ShipmentRestocker", fields: [restockedBy], references: [id], onDelete: SetNull)
+  trackingEvents ShipmentTrackingEvent[]
+
+  @@index([orderId, createdAt(sort: Desc)], map: "idx_shipments_order_created")
+  @@map("shipments")
+}
+
+model ShipmentTrackingEvent {
+  id            BigInt   @id @default(autoincrement())
+  shipmentId    String   @map("shipment_id") @db.Uuid
+  eventDedupKey String   @map("event_dedup_key") @db.VarChar(128)
+  carrierStatus String   @map("carrier_status") @db.VarChar(50)
+  mappedStatus  String   @map("mapped_status") @db.VarChar(30)
+  description   String?  @db.VarChar(500)
+  location      String?  @db.VarChar(255)
+  occurredAt    DateTime @map("occurred_at") @db.Timestamptz
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  shipment Shipment @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+
+  @@unique([shipmentId, eventDedupKey], map: "uq_ship_track_dedup")
+  @@index([shipmentId, occurredAt(sort: Asc)], map: "idx_ship_track_shipment_time")
+  @@map("shipment_tracking_events")
+}
+
+model ShippingWebhookLog {
+  id               BigInt   @id @default(autoincrement())
+  carrier          String   @default("GHN") @db.VarChar(30)
+  trackingCode     String?  @map("tracking_code") @db.VarChar(64)
+  signatureValid   Boolean  @default(false) @map("signature_valid")
+  duplicateIgnored Boolean  @default(false) @map("duplicate_ignored")
+  rawPayload       Json     @map("raw_payload") @db.JsonB
+  errorMessage     String?  @map("error_message") @db.VarChar(500)
+  receivedAt       DateTime @default(now()) @map("received_at") @db.Timestamptz
+
+  @@index([trackingCode, receivedAt(sort: Desc)], map: "idx_ship_webhook_tracking")
+  @@map("shipping_webhook_logs")
 }

@@ -28,6 +28,10 @@ import {
   type OrderData,
 } from '@/lib/orders-api';
 import { initPaymentRequest } from '@/lib/payments-api';
+import {
+  calculateShippingFeeRequest,
+  type ShippingFeeQuoteData,
+} from '@/lib/shipping-api';
 import { formatVnd, type Era } from '@/lib/storefront-data';
 
 const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -124,6 +128,10 @@ function CheckoutPageInner() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdOrder, setCreatedOrder] = useState<OrderData | null>(null);
   const [remainingMs, setRemainingMs] = useState<number>(15 * 60 * 1000);
+  const [shippingQuote, setShippingQuote] = useState<ShippingFeeQuoteData | null>(
+    null,
+  );
+  const [quotingShipping, setQuotingShipping] = useState(false);
 
   // Stable Idempotency-Key per checkout payload fingerprint
   const idempotencyKeyRef = useRef<string>(generateIdempotencyKey());
@@ -210,9 +218,47 @@ function CheckoutPageInner() {
     [selectedItems],
   );
 
+  // Query authoritative GHN shipping fee whenever address or selected items change
+  useEffect(() => {
+    if (
+      authState !== 'authenticated' ||
+      !selectedAddressId ||
+      selectedItems.length === 0
+    ) {
+      setShippingQuote(null);
+      return;
+    }
+
+    let active = true;
+    setQuotingShipping(true);
+    calculateShippingFeeRequest({
+      address_id: selectedAddressId,
+      items: selectedItems.map((i) => ({
+        sku_id: i.sku_id,
+        quantity: i.quantity,
+      })),
+    })
+      .then((quote) => {
+        if (active) setShippingQuote(quote);
+      })
+      .catch(() => {
+        if (active) setShippingQuote(null);
+      })
+      .finally(() => {
+        if (active) setQuotingShipping(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authState, selectedAddressId, selectedItems]);
+
   const shippingFee = useMemo(
-    () => estimateFallbackShippingFee(subtotal, selectedAddress?.province_id),
-    [subtotal, selectedAddress?.province_id],
+    () =>
+      shippingQuote
+        ? shippingQuote.shipping_fee
+        : estimateFallbackShippingFee(subtotal, selectedAddress?.province_id),
+    [shippingQuote, subtotal, selectedAddress?.province_id],
   );
 
   const productDiscount = summary.productDiscount;
@@ -1109,11 +1155,32 @@ function CheckoutPageInner() {
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span className="text-subtle">Phí vận chuyển</span>
+                  <span className="text-subtle">
+                    Phí vận chuyển{' '}
+                    {quotingShipping
+                      ? '(đang tính...)'
+                      : shippingQuote?.fee_source === 'FALLBACK'
+                        ? '(Tạm tính)'
+                        : shippingQuote
+                          ? '(GHN)'
+                          : ''}
+                  </span>
                   <span className="tabular-price">
                     {shippingFee === 0 ? 'Miễn phí' : formatVnd(shippingFee)}
                   </span>
                 </div>
+                {shippingQuote?.expected_delivery_date && (
+                  <div className="flex justify-between text-[11px] text-subtle">
+                    <span>Dự kiến giao ({shippingQuote.total_weight_gram}g)</span>
+                    <span>
+                      {new Intl.DateTimeFormat('vi-VN', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                      }).format(new Date(shippingQuote.expected_delivery_date))}
+                    </span>
+                  </div>
+                )}
                 {shippingDiscount > 0 && (
                   <div className="flex justify-between text-primary">
                     <span>Giảm phí ship</span>

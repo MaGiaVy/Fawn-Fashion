@@ -214,6 +214,49 @@ export class PaymentsService implements OnModuleInit {
   }
 
   /**
+   * Table-ownership public API for ShippingModule (FR-07-11 / UC-08-04):
+   * Atomically marks a COD order's payment as PAID & cod_collected = true on DELIVERED.
+   */
+  async markCodPaidInTx(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ): Promise<boolean> {
+    const result = await tx.payment.updateMany({
+      where: {
+        orderId,
+        method: 'COD',
+        status: 'UNPAID',
+      },
+      data: {
+        status: 'PAID',
+        codCollected: true,
+        paidAt: new Date(),
+      },
+    });
+    return result.count > 0;
+  }
+
+  /**
+   * Table-ownership public API for ShippingModule (UC-08-04):
+   * Flags a prepaid (PAID) order's payment as REFUND_PENDING when a shipment is RETURNED.
+   */
+  async markRefundPendingForReturnedOrderInTx(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ): Promise<boolean> {
+    const result = await tx.payment.updateMany({
+      where: {
+        orderId,
+        status: 'PAID',
+      },
+      data: {
+        status: 'REFUND_PENDING',
+      },
+    });
+    return result.count > 0;
+  }
+
+  /**
    * Final ZaloPay query before 15-min order expiry (FR-07-10 / UC-07-05).
    * Returns true if any attempt was settled as PAID (caller must NOT cancel the order).
    */

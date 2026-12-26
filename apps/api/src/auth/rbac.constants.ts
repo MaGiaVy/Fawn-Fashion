@@ -28,6 +28,8 @@ export const PERMISSIONS = {
   PAYMENTS_RECONCILE: 'payments.reconcile',
   PAYMENTS_EXPORT: 'payments.export',
   SHIPPING_CONFIG: 'shipping.config',
+  SHIPMENTS_READ: 'shipments.read',
+  SHIPMENTS_MANAGE: 'shipments.manage',
   SYSTEM_JOBS_MANAGE: 'system.jobs.manage',
   SYSTEM_WEBHOOKS_SIMULATE: 'system.webhooks.simulate',
   USERS_CUSTOMER_READ: 'users.customer.read',
@@ -132,6 +134,8 @@ export const PERMISSION_DEFINITIONS: Array<{
   { id: '01950000-0000-7000-7100-000000000031', key: PERMISSIONS.PAYMENTS_RECONCILE, module: 'payments', description: 'Đối soát giao dịch ZaloPay và xác nhận thu COD' },
   { id: '01950000-0000-7000-7100-000000000032', key: PERMISSIONS.PAYMENTS_EXPORT, module: 'payments', description: 'Xuất báo cáo đối soát thanh toán CSV' },
   { id: '01950000-0000-7000-7100-000000000033', key: PERMISSIONS.SYSTEM_WEBHOOKS_SIMULATE, module: 'system', description: 'Mô phỏng webhook ở môi trường demo/staging' },
+  { id: '01950000-0000-7000-7100-000000000034', key: PERMISSIONS.SHIPMENTS_READ, module: 'shipping', description: 'Xem vận đơn và in tem giao hàng' },
+  { id: '01950000-0000-7000-7100-000000000035', key: PERMISSIONS.SHIPMENTS_MANAGE, module: 'shipping', description: 'Tạo, hủy và đồng bộ vận đơn GHN' },
 ];
 
 export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
@@ -144,6 +148,8 @@ export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
     PERMISSIONS.INVENTORY_RESTOCK,
     PERMISSIONS.INVENTORY_EXPORT,
     PERMISSIONS.SHIPPING_CONFIG,
+    PERMISSIONS.SHIPMENTS_READ,
+    PERMISSIONS.SHIPMENTS_MANAGE,
     PERMISSIONS.SYSTEM_JOBS_MANAGE,
     PERMISSIONS.UPLOADS_SIGN,
     PERMISSIONS.USERS_CUSTOMER_READ,
@@ -170,6 +176,8 @@ export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
     PERMISSIONS.INVENTORY_MANAGE,
     PERMISSIONS.INVENTORY_RESTOCK,
     PERMISSIONS.INVENTORY_EXPORT,
+    PERMISSIONS.SHIPMENTS_READ,
+    PERMISSIONS.SHIPMENTS_MANAGE,
     PERMISSIONS.DASHBOARD_INVENTORY_READ,
   ],
   [ROLE_CODES.ORDER_STAFF]: [
@@ -179,6 +187,8 @@ export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
     PERMISSIONS.DASHBOARD_ORDERS_READ,
     PERMISSIONS.COUPONS_READ,
     PERMISSIONS.PAYMENTS_READ,
+    PERMISSIONS.SHIPMENTS_READ,
+    PERMISSIONS.SHIPMENTS_MANAGE,
   ],
   [ROLE_CODES.CS_STAFF]: [
     PERMISSIONS.CATALOG_READ,

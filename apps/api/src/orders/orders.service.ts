@@ -13,6 +13,7 @@ import type {
   OrderStatusHistory,
   PaymentStatus,
   Prisma,
+  ShipmentStatus,
 } from '@prisma/client';
 import { CartService } from '../cart/cart.service';
 import { ProductsService } from '../catalog/products.service';
@@ -27,6 +28,7 @@ import { InventoryService } from '../inventory/inventory.service';
 import { JOB_QUEUE, type JobQueue } from '../job-queue/job-queue.interface';
 import { PaymentsService } from '../payments/payments.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ShippingService } from '../shipping/shipping.service';
 import { AddressesService } from '../users/addresses.service';
 import {
   allocateProRataDiscounts,
@@ -94,6 +96,9 @@ export class OrdersService implements OnModuleInit {
     @Optional()
     @Inject(forwardRef(() => PaymentsService))
     private readonly payments?: PaymentsService,
+    @Optional()
+    @Inject(forwardRef(() => ShippingService))
+    private readonly shipping?: ShippingService,
   ) {}
 
   onModuleInit(): void {
@@ -323,8 +328,22 @@ export class OrdersService implements OnModuleInit {
           (sum, l) => sum + l.lineSubtotal,
           0n,
         );
-        const { shippingFee, source: shippingFeeSource } =
-          calculateFallbackShippingFee(subtotalAmount, addressSnapshot.province_id);
+        const totalWeightGrams = resolvedLines.reduce(
+          (sum, l) => sum + (l.meta.weightGrams ?? 300) * l.quantity,
+          0,
+        );
+        const { shippingFee, source: shippingFeeSource } = this.shipping
+          ? await this.shipping.calculateOrderShippingFee({
+              subtotalAmount,
+              totalWeightGrams,
+              toProvinceId: addressSnapshot.province_id,
+              toDistrictId: addressSnapshot.district_id,
+              toWardCode: addressSnapshot.ward_code,
+            })
+          : calculateFallbackShippingFee(
+              subtotalAmount,
+              addressSnapshot.province_id,
+            );
 
         const orderId = uuidv7();
         const orderCode = generateOrderCode();
@@ -663,6 +682,121 @@ export class OrdersService implements OnModuleInit {
         ...(input.confirmedAt !== undefined ? { confirmedAt: input.confirmedAt } : {}),
       },
     });
+    if (input.historyEntries && input.historyEntries.length > 0) {
+      await tx.orderStatusHistory.createMany({ data: input.historyEntries });
+    }
+  }
+
+  /**
+   * Table-ownership public API for ShippingModule to read an Order + items + warehouse
+   * without querying orders tables directly.
+   */
+  async getOrderForShipment(
+    orderId: string,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const client = tx ?? this.prisma;
+    const order = await client.order.findUnique({
+      where: { id: orderId },
+      include: {
+        items: true,
+        warehouse: true,
+      },
+    });
+    if (!order) {
+      throw new BusinessException(
+        'RESOURCE_NOT_FOUND',
+        'Không tìm thấy đơn hàng.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return order;
+  }
+
+  /**
+   * Table-ownership anti-IDOR lookup for customer tracking endpoints.
+   */
+  async findOrderSummaryForCustomer(
+    userId: string,
+    orderCode: string,
+  ): Promise<{
+    id: string;
+    orderCode: string;
+    orderStatus: OrderStatus;
+    paymentStatus: PaymentStatus;
+    shipmentStatus: ShipmentStatus;
+  }> {
+    const order = await this.prisma.order.findFirst({
+      where: { orderCode, userId },
+      select: {
+        id: true,
+        orderCode: true,
+        orderStatus: true,
+        paymentStatus: true,
+        shipmentStatus: true,
+      },
+    });
+    if (!order) {
+      throw new BusinessException(
+        'RESOURCE_NOT_FOUND',
+        'Không tìm thấy đơn hàng.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return order;
+  }
+
+  /**
+   * Table-ownership public API for ShippingModule to update Order 4-axis statuses
+   * atomically inside an existing Prisma transaction.
+   * Enforces GBR-06: order_status NEVER contains SHIPPED.
+   */
+  async syncOrderShipmentInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      orderId: string;
+      shipmentStatus: ShipmentStatus;
+      nextOrderStatus?: OrderStatus;
+      nextPaymentStatus?: PaymentStatus;
+      pickedUpAt?: Date | null;
+      deliveredAt?: Date | null;
+      cancelledAt?: Date | null;
+      cancelReason?: string | null;
+      historyEntries?: Prisma.OrderStatusHistoryCreateManyInput[];
+    },
+  ): Promise<void> {
+    if (
+      input.nextOrderStatus &&
+      (input.nextOrderStatus as string) === 'SHIPPED'
+    ) {
+      throw new BusinessException(
+        'ORDER_INVALID_TRANSITION',
+        'Không được sử dụng trạng thái SHIPPED trên trục order_status.',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    await tx.order.update({
+      where: { id: input.orderId },
+      data: {
+        shipmentStatus: input.shipmentStatus,
+        ...(input.nextOrderStatus ? { orderStatus: input.nextOrderStatus } : {}),
+        ...(input.nextPaymentStatus
+          ? { paymentStatus: input.nextPaymentStatus }
+          : {}),
+        ...(input.pickedUpAt !== undefined ? { pickedUpAt: input.pickedUpAt } : {}),
+        ...(input.deliveredAt !== undefined
+          ? { deliveredAt: input.deliveredAt }
+          : {}),
+        ...(input.cancelledAt !== undefined
+          ? { cancelledAt: input.cancelledAt }
+          : {}),
+        ...(input.cancelReason !== undefined
+          ? { cancelReason: input.cancelReason }
+          : {}),
+      },
+    });
+
     if (input.historyEntries && input.historyEntries.length > 0) {
       await tx.orderStatusHistory.createMany({ data: input.historyEntries });
     }

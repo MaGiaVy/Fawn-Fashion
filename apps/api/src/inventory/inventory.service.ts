@@ -601,6 +601,74 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Table-ownership public API for ShippingModule (UC-08-05):
+   * Restocks verified good-condition items from a RETURNED shipment into on_hand_qty
+   * and appends RETURN_RESTOCK rows to inventory_transactions inside the caller's TX.
+   */
+  async restockReturnedOrderInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      warehouseId: string;
+      shipmentId: string;
+      trackingCode: string;
+      actorId: string;
+      note?: string | null;
+      items: Array<{ variantId: string; restockQty: number }>;
+    },
+  ): Promise<number> {
+    const positiveItems = input.items
+      .filter((i) => i.restockQty > 0)
+      .sort((a, b) => a.variantId.localeCompare(b.variantId));
+
+    let totalRestocked = 0;
+    for (const item of positiveItems) {
+      await this.ensureInventoryItem(tx, item.variantId, input.warehouseId);
+      const updated = await tx.$queryRaw<UpdatedInventoryRow[]>`
+        UPDATE inventory_items
+        SET on_hand_qty = on_hand_qty + ${item.restockQty},
+            version = version + 1,
+            low_stock_alert_sent = CASE
+              WHEN (on_hand_qty + ${item.restockQty} - reserved_qty) > low_stock_threshold THEN FALSE
+              ELSE low_stock_alert_sent
+            END,
+            updated_at = NOW()
+        WHERE warehouse_id = ${input.warehouseId}::uuid
+          AND variant_id = ${item.variantId}::uuid
+        RETURNING
+          id, on_hand_qty, reserved_qty, available_qty,
+          low_stock_threshold, low_stock_alert_sent, version
+      `;
+      if (updated.length === 0) {
+        throw new BusinessException(
+          'RESOURCE_NOT_FOUND',
+          'Không tìm thấy bản ghi tồn kho để nhập lại hàng hoàn.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      const row = updated[0];
+      await tx.inventoryTransaction.create({
+        data: {
+          warehouseId: input.warehouseId,
+          variantId: item.variantId,
+          type: 'RETURN_RESTOCK',
+          qtyChange: item.restockQty,
+          onHandBefore: row.on_hand_qty - item.restockQty,
+          onHandAfter: row.on_hand_qty,
+          reservedBefore: row.reserved_qty,
+          reservedAfter: row.reserved_qty,
+          referenceType: 'SHIPMENT',
+          referenceId: input.shipmentId,
+          referenceCode: input.trackingCode,
+          actorId: input.actorId,
+          note: input.note?.trim() || 'Nhập lại kho từ vận đơn giao thất bại hoàn về',
+        },
+      });
+      totalRestocked += item.restockQty;
+    }
+    return totalRestocked;
+  }
+
+  /**
    * Best-effort / manual sweep of expired 15-min reservations (UC-INV-03, EC-INV-07).
    * Processes each expired order in an independent transaction with WHERE status = 'ACTIVE'
    * so concurrent runs or late webhooks never double-release.

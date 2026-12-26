@@ -35,6 +35,7 @@ import {
   type WishlistItemData,
 } from '@/lib/auth-api';
 import { CartDrawer } from '@/components/storefront/CartDrawer';
+import { OrderTrackingPanel } from '@/components/shipping/OrderTrackingPanel';
 import { EraSwitcherDock } from '@/components/storefront/EraSwitcherDock';
 import { EraTransitionOverlay } from '@/components/storefront/EraTransitionOverlay';
 import {
@@ -44,6 +45,7 @@ import {
 
 type AccountTab =
   | 'profile'
+  | 'orders'
   | 'addresses'
   | 'wishlist'
   | 'security'
@@ -51,6 +53,7 @@ type AccountTab =
 
 const TABS: Array<{ id: AccountTab; label: string }> = [
   { id: 'profile', label: 'Hồ sơ cá nhân' },
+  { id: 'orders', label: 'Đơn hàng & Vận chuyển' },
   { id: 'addresses', label: 'Sổ địa chỉ (GHN)' },
   { id: 'wishlist', label: 'Yêu thích' },
   { id: 'security', label: 'Bảo mật & Phiên' },
@@ -101,6 +104,7 @@ function AccountPageInner() {
   const [activeTab, setActiveTab] = useState<AccountTab>('profile');
   const tabRefs = useRef<Record<AccountTab, HTMLButtonElement | null>>({
     profile: null,
+    orders: null,
     addresses: null,
     wishlist: null,
     security: null,
@@ -1662,6 +1666,11 @@ function AccountPageInner() {
                     </div>
                   </div>
                 </section>
+              )}
+
+              {/* PANEL: ĐƠN HÀNG & VẬN CHUYỂN */}
+              {activeTab === 'orders' && (
+                <OrderTrackingPanel isClassic={isClassic} />
               )}
 
               {/* PANEL 5: THÔNG BÁO */}
