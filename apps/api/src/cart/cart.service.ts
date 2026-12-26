@@ -1231,6 +1231,8 @@ export class CartService {
       applied_coupons: (couponValidation.applied ?? []).map((c) => ({
         code: c.code,
         type: c.type,
+        discount_value: c.discount_value,
+        max_discount_amount: c.max_discount_amount ?? null,
         discount_amount: c.discount_amount,
         min_order_amount: c.min_order_amount,
         is_valid: true,
@@ -1255,5 +1257,74 @@ export class CartService {
         has_price_changes: validSelectedLines.some((l) => l.price_changed),
       },
     };
+  }
+
+  /**
+   * Public cross-module read for OrdersModule (Table Ownership):
+   * returns the user's currently selected cart items & applied coupon codes inside the checkout TX.
+   */
+  async getSelectedItemsForOrder(
+    userId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<{
+    cartId: string | null;
+    items: Array<{ sku_id: string; quantity: number }>;
+    appliedCouponCodes: string[];
+  }> {
+    const client = tx ?? this.prisma;
+    const cart = await client.cart.findFirst({
+      where: { userId, status: 'ACTIVE' },
+      include: {
+        items: {
+          where: { isSelected: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+    if (!cart) {
+      return { cartId: null, items: [], appliedCouponCodes: [] };
+    }
+    return {
+      cartId: cart.id,
+      items: cart.items.map((i) => ({
+        sku_id: i.variantId,
+        quantity: i.quantity,
+      })),
+      appliedCouponCodes: [
+        cart.appliedDiscountCode,
+        cart.appliedFreeshipCode,
+      ].filter((c): c is string => Boolean(c)),
+    };
+  }
+
+  /**
+   * Public cross-module cleanup for OrdersModule (Table Ownership):
+   * removes ordered SKUs from the user's active cart inside the checkout TX.
+   */
+  async removeOrderedVariantsFromCart(
+    userId: string,
+    variantIds: string[],
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (variantIds.length === 0) return;
+    const cart = await tx.cart.findFirst({
+      where: { userId, status: 'ACTIVE' },
+      select: { id: true },
+    });
+    if (!cart) return;
+
+    await tx.cartItem.deleteMany({
+      where: { cartId: cart.id, variantId: { in: variantIds } },
+    });
+
+    const remainingSelected = await tx.cartItem.count({
+      where: { cartId: cart.id, isSelected: true },
+    });
+    if (remainingSelected === 0) {
+      await tx.cart.update({
+        where: { id: cart.id },
+        data: { appliedDiscountCode: null, appliedFreeshipCode: null },
+      });
+    }
   }
 }

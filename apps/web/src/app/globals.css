@@ -38,6 +38,23 @@ body {
   .tabular-price {
     font-variant-numeric: tabular-nums;
   }
+
+  /* 1968 torn-paper receipt bottom edge (zero box-shadow, DESIGN.md) */
+  .receipt-torn {
+    position: relative;
+  }
+  .receipt-torn::after {
+    content: '';
+    display: block;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -8px;
+    height: 8px;
+    background:
+      linear-gradient(135deg, #f7f1e3 50%, transparent 50%) 0 0 / 12px 8px repeat-x,
+      linear-gradient(225deg, #f7f1e3 50%, transparent 50%) 0 0 / 12px 8px repeat-x;
+  }
 }
 
 /* ==================== 1968 · BÁO IN EDITORIAL TEXTURES ==================== */

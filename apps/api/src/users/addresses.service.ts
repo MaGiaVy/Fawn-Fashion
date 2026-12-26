@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { BusinessException } from '../common/api-response';
 import { uuidv7 } from '../common/uuidv7';
 import { PrismaService } from '../prisma/prisma.service';
@@ -407,5 +408,56 @@ export class AddressesService {
         promoted_default_id: promotedDefaultId,
       };
     });
+  }
+
+  /**
+   * Public cross-module lookup for OrdersModule (anti-IDOR + Table Ownership).
+   * Always scopes by userId and returns 404 when missing or owned by another user.
+   */
+  async findAddressSnapshotForUser(
+    userId: string,
+    addressId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<{
+    id: string;
+    recipient_name: string;
+    recipient_phone: string;
+    province_id: number;
+    province_name: string;
+    district_id: number | null;
+    district_name: string | null;
+    ward_code: string;
+    ward_name: string;
+    street_address: string;
+    address_type: 'HOME' | 'OFFICE';
+    address_mode: GhnAddressMode;
+  }> {
+    const client = tx ?? this.prisma;
+    const mode = this.locations.getCurrentMode();
+    const row = await client.userAddress.findFirst({
+      where: { id: addressId, userId },
+      include: ADDRESS_INCLUDE,
+    });
+    if (!row) {
+      throw new BusinessException(
+        'RESOURCE_NOT_FOUND',
+        'Không tìm thấy địa chỉ giao hàng.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return {
+      id: row.id,
+      recipient_name: row.recipientName,
+      recipient_phone: row.recipientPhone,
+      province_id: row.provinceId,
+      province_name: row.province.name,
+      district_id: row.districtId,
+      district_name: row.district?.name ?? null,
+      ward_code: row.wardCode,
+      ward_name: row.ward.name,
+      street_address: row.streetAddress,
+      address_type: row.addressType as 'HOME' | 'OFFICE',
+      address_mode: mode,
+    };
   }
 }

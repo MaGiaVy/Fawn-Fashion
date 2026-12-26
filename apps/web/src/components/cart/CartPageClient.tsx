@@ -36,7 +36,6 @@ function CartPageInner() {
     applyCouponCode,
     removeCouponCode,
     refreshCart,
-    showToast,
     toastMsg,
   } = useStorefront();
 
@@ -616,23 +615,31 @@ function CartPageInner() {
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={
-              validSelectedCount === 0 ||
-              Boolean(cartData?.summary.has_blocking_issues)
-            }
-            onClick={() =>
-              showToast('Checkout sẽ được kết nối ở Issue #8 (Order).')
-            }
-            className={
-              isClassic
-                ? 'mt-5 w-full bg-primary py-3 font-label text-label-lg uppercase text-on-primary disabled:cursor-not-allowed disabled:opacity-45'
-                : 'mt-5 w-full bg-ink py-3 font-label text-label-lg uppercase text-on-ink disabled:cursor-not-allowed disabled:opacity-45'
-            }
-          >
-            Tiến hành đặt hàng
-          </button>
+          {validSelectedCount === 0 ||
+          Boolean(cartData?.summary.has_blocking_issues) ? (
+            <button
+              type="button"
+              disabled
+              className={
+                isClassic
+                  ? 'mt-5 w-full cursor-not-allowed bg-primary py-3 font-label text-label-lg uppercase text-on-primary opacity-45'
+                  : 'mt-5 w-full cursor-not-allowed bg-ink py-3 font-label text-label-lg uppercase text-on-ink opacity-45'
+              }
+            >
+              Tiến hành đặt hàng
+            </button>
+          ) : (
+            <Link
+              href={isClassic ? '/checkout?era=1968' : '/checkout'}
+              className={
+                isClassic
+                  ? 'mt-5 block w-full bg-primary py-3 text-center font-label text-label-lg uppercase text-on-primary'
+                  : 'mt-5 block w-full bg-ink py-3 text-center font-label text-label-lg uppercase text-on-ink'
+              }
+            >
+              Tiến hành đặt hàng
+            </Link>
+          )}
           <p className="mt-3 font-mono text-[10px] text-subtle">
             Giá và tồn kho được kiểm tra lại theo thời gian thực khi đặt hàng.
           </p>

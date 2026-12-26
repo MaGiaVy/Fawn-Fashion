@@ -100,11 +100,26 @@ const TX_TYPE_SET = new Set<string>(INVENTORY_TX_TYPES);
 export class InventoryService implements OnModuleInit, OnModuleDestroy {
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private isSweeping = false;
+  private orderExpiredHandler?: (
+    orderId: string,
+    reason: string,
+    tx?: Prisma.TransactionClient,
+  ) => Promise<unknown>;
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() @Inject(JOB_QUEUE) private readonly jobQueue?: JobQueue,
   ) {}
+
+  registerOrderExpiredHandler(
+    handler: (
+      orderId: string,
+      reason: string,
+      tx?: Prisma.TransactionClient,
+    ) => Promise<unknown>,
+  ): void {
+    this.orderExpiredHandler = handler;
+  }
 
   onModuleInit(): void {
     this.jobQueue?.registerHandler(RESERVATION_EXPIRY_JOB_TYPE, async () => {
@@ -304,6 +319,14 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
     if (expiredRows.length === 0) return 0;
 
     await this.applyReleasedReservations(tx, expiredRows, 'RELEASE_EXPIRED', null, 'Tự động giải phóng giữ hàng quá hạn 15 phút (Inline Lazy Release)');
+    if (this.orderExpiredHandler) {
+      const expiredOrderIds = Array.from(
+        new Set(expiredRows.map((r) => r.order_id)),
+      );
+      for (const expiredOrderId of expiredOrderIds) {
+        await this.orderExpiredHandler(expiredOrderId, 'PAYMENT_TIMEOUT', tx);
+      }
+    }
     return expiredRows.length;
   }
 
@@ -618,6 +641,9 @@ export class InventoryService implements OnModuleInit, OnModuleDestroy {
           null,
           'Giải phóng giữ hàng quá hạn thanh toán 15 phút',
         );
+        if (this.orderExpiredHandler) {
+          await this.orderExpiredHandler(orderId, 'PAYMENT_TIMEOUT', tx);
+        }
         return rows;
       });
 

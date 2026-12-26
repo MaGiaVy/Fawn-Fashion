@@ -19,7 +19,6 @@ export function CartDrawer() {
     capCartLineToAvailable,
     applyCouponCode,
     removeCouponCode,
-    showToast,
   } = useStorefront();
 
   const [couponInput, setCouponInput] = useState('');
@@ -351,24 +350,32 @@ export function CartDrawer() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                disabled={
-                  items.length === 0 ||
-                  Boolean(cartData?.summary.has_blocking_issues)
-                }
-                onClick={() => {
-                  if (items.length === 0) return;
-                  showToast('Checkout sẽ được kết nối ở Issue #8 (Order).');
-                }}
-                className={`w-full py-gutter-md font-label text-label-lg uppercase transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                  isClassic
-                    ? 'bg-primary text-on-primary hover:bg-primary-deep'
-                    : 'bg-ink text-on-ink hover:bg-muted'
-                }`}
-              >
-                Đặt hàng
-              </button>
+              {items.length === 0 ||
+              Boolean(cartData?.summary.has_blocking_issues) ? (
+                <button
+                  type="button"
+                  disabled
+                  className={`w-full cursor-not-allowed py-gutter-md font-label text-label-lg uppercase opacity-45 ${
+                    isClassic
+                      ? 'bg-primary text-on-primary'
+                      : 'bg-ink text-on-ink'
+                  }`}
+                >
+                  Đặt hàng
+                </button>
+              ) : (
+                <Link
+                  href={isClassic ? '/checkout?era=1968' : '/checkout'}
+                  onClick={() => setCartOpen(false)}
+                  className={`block w-full py-gutter-md text-center font-label text-label-lg uppercase transition-colors ${
+                    isClassic
+                      ? 'bg-primary text-on-primary hover:bg-primary-deep'
+                      : 'bg-ink text-on-ink hover:bg-muted'
+                  }`}
+                >
+                  Đặt hàng
+                </Link>
+              )}
 
               <Link
                 href={isClassic ? '/cart?era=1968' : '/cart'}

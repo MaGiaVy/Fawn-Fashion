@@ -37,10 +37,13 @@ export interface AppliedCouponResult {
   coupon_id: string;
   code: string;
   type: CouponDiscountType;
+  discount_value?: number;
+  max_discount_amount?: number | null;
   discount_amount: number;
   min_order_amount: number;
   scope_type: CouponScopeType;
   eligible_subtotal: number;
+  eligible_sku_ids?: string[];
 }
 
 export interface CouponPreviewResult {

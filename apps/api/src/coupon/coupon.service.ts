@@ -223,12 +223,12 @@ export class CouponService {
     });
   }
 
-  private computeEligibleSubtotal(
+  private getEligibleLines(
     coupon: CouponRecord,
     lines: CouponLineForPricing[],
-  ): number {
+  ): CouponLineForPricing[] {
     if (coupon.scopeType === 'ALL_SHOP') {
-      return lines.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0);
+      return lines;
     }
 
     const scopeProductIds = new Set(
@@ -242,17 +242,23 @@ export class CouponService {
         .map((s) => s.targetId),
     );
 
-    let eligible = 0;
-    for (const line of lines) {
+    return lines.filter((line) => {
       const productMatch = scopeProductIds.has(line.productId);
       const categoryMatch = line.categoryIds.some((cid) =>
         scopeCategoryIds.has(cid),
       );
-      if (productMatch || categoryMatch) {
-        eligible += line.unitPrice * line.quantity;
-      }
-    }
-    return eligible;
+      return productMatch || categoryMatch;
+    });
+  }
+
+  private computeEligibleSubtotal(
+    coupon: CouponRecord,
+    lines: CouponLineForPricing[],
+  ): number {
+    return this.getEligibleLines(coupon, lines).reduce(
+      (sum, l) => sum + l.unitPrice * l.quantity,
+      0,
+    );
   }
 
   private calculateDiscountAmount(
@@ -441,7 +447,11 @@ export class CouponService {
         freeshipCouponSeen = true;
       }
 
-      const eligibleSubtotal = this.computeEligibleSubtotal(coupon, pricingLines);
+      const eligibleLines = this.getEligibleLines(coupon, pricingLines);
+    const eligibleSubtotal = eligibleLines.reduce(
+      (sum, l) => sum + l.unitPrice * l.quantity,
+      0,
+    );
       eligibleSubtotalByCode[coupon.code] = eligibleSubtotal;
 
       if (eligibleSubtotal <= 0) {
@@ -477,10 +487,18 @@ export class CouponService {
         coupon_id: coupon.id,
         code: coupon.code,
         type: coupon.discountType,
+        discount_value: Number(coupon.discountValue),
+        max_discount_amount:
+          coupon.maxDiscountAmount != null
+            ? Number(coupon.maxDiscountAmount)
+            : null,
         discount_amount: discountAmount,
         min_order_amount: Number(coupon.minOrderAmount),
         scope_type: coupon.scopeType,
         eligible_subtotal: eligibleSubtotal,
+        eligible_sku_ids: this.getEligibleLines(coupon, pricingLines).map(
+          (l) => l.skuId,
+        ),
       });
     }
 
@@ -1316,7 +1334,11 @@ export class CouponService {
       tx,
       { strictPurchasable: true },
     );
-    const eligibleSubtotal = this.computeEligibleSubtotal(coupon, pricingLines);
+    const eligibleLines = this.getEligibleLines(coupon, pricingLines);
+    const eligibleSubtotal = eligibleLines.reduce(
+      (sum, l) => sum + l.unitPrice * l.quantity,
+      0,
+    );
     if (eligibleSubtotal <= 0) {
       throw new BusinessException(
         'COUPON_SCOPE_NOT_APPLICABLE',
@@ -1384,10 +1406,16 @@ export class CouponService {
       coupon_id: coupon.id,
       code: coupon.code,
       type: coupon.discountType,
+      discount_value: Number(coupon.discountValue),
+      max_discount_amount:
+        coupon.maxDiscountAmount != null
+          ? Number(coupon.maxDiscountAmount)
+          : null,
       discount_amount: discountAmount,
       min_order_amount: Number(coupon.minOrderAmount),
       scope_type: coupon.scopeType,
       eligible_subtotal: eligibleSubtotal,
+      eligible_sku_ids: eligibleLines.map((l) => l.skuId),
     };
   }
 

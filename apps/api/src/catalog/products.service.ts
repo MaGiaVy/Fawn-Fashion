@@ -1,4 +1,10 @@
-import { HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  forwardRef,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Optional,
+} from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   buildPaginationMeta,
@@ -14,6 +20,7 @@ import {
 } from '../common/vietnamese';
 import { InventoryService } from '../inventory/inventory.service';
 import type { VariantAvailability } from '../inventory/inventory.types';
+import { OrdersService } from '../orders/orders.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   STORAGE_PROVIDER,
@@ -110,6 +117,7 @@ export interface CatalogVariantForCart {
   categoryIds: string[];
   currentPrice: number;
   compareAtPrice: number | null;
+  weightGrams?: number;
   thumbnailUrl: string | null;
   isPurchasable: boolean;
 }
@@ -121,6 +129,9 @@ export class ProductsService {
     private readonly categories: CategoriesService,
     @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider,
     @Optional() private readonly inventory?: InventoryService,
+    @Optional()
+    @Inject(forwardRef(() => OrdersService))
+    private readonly orders?: OrdersService,
   ) {}
 
   private validatePricePair(
@@ -1175,10 +1186,15 @@ export class ProductsService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       if (nextSku !== variant.sku) {
-        const hasHistory = this.inventory
-          ? await this.inventory.hasVariantHistory(variantId, tx)
-          : false;
-        if (hasHistory) {
+        const [hasInventoryHistory, hasOrderHistory] = await Promise.all([
+          this.inventory
+            ? this.inventory.hasVariantHistory(variantId, tx)
+            : Promise.resolve(false),
+          this.orders
+            ? this.orders.hasVariantOrderHistory(variantId, tx)
+            : Promise.resolve(false),
+        ]);
+        if (hasInventoryHistory || hasOrderHistory) {
           throw new BusinessException(
             'SKU_IMMUTABLE_HAS_HISTORY',
             'Không thể sửa mã SKU đã phát sinh lịch sử kho hoặc đơn hàng.',
@@ -1348,13 +1364,17 @@ export class ProductsService {
 
     const variantIds = (existing.variants ?? []).map((v) => v.id);
 
-    // shortcut: also check order_items history when Orders (#8) lands
     await this.prisma.$transaction(async (tx) => {
       if (variantIds.length > 0) {
-        const hasHistory = this.inventory
-          ? await this.inventory.hasAnyVariantHistory(variantIds, tx)
-          : false;
-        if (hasHistory) {
+        const [hasInventoryHistory, hasOrderHistory] = await Promise.all([
+          this.inventory
+            ? this.inventory.hasAnyVariantHistory(variantIds, tx)
+            : Promise.resolve(false),
+          this.orders
+            ? this.orders.hasAnyVariantOrderHistory(variantIds, tx)
+            : Promise.resolve(false),
+        ]);
+        if (hasInventoryHistory || hasOrderHistory) {
           throw new BusinessException(
             'SKU_IMMUTABLE_HAS_HISTORY',
             'Không thể xóa cứng sản phẩm đã phát sinh lịch sử kho hoặc đơn hàng.',
@@ -1487,6 +1507,7 @@ export class ProductsService {
         categoryIds: rawChain.filter((cid) => activeCatSet.has(cid)),
         currentPrice,
         compareAtPrice,
+        weightGrams: row.weightGrams,
         thumbnailUrl,
         isPurchasable,
       });

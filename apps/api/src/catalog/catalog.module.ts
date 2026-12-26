@@ -1,5 +1,6 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { InventoryModule } from '../inventory/inventory.module';
+import { OrdersModule } from '../orders/orders.module';
 import { StorageModule } from '../storage/storage.module';
 import {
   AdminAttributesController,
@@ -25,7 +26,7 @@ import { WishlistController } from './wishlist.controller';
 import { WishlistService } from './wishlist.service';
 
 @Module({
-  imports: [StorageModule, InventoryModule],
+  imports: [StorageModule, InventoryModule, forwardRef(() => OrdersModule)],
   controllers: [
     PublicCategoriesController,
     AdminCategoriesController,

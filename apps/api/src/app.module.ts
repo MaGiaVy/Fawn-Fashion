@@ -13,6 +13,7 @@ import { StorageModule } from './storage/storage.module';
 import { UsersModule } from './users/users.module';
 import { CartModule } from './cart/cart.module';
 import { CouponModule } from './coupon/coupon.module';
+import { OrdersModule } from './orders/orders.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { CouponModule } from './coupon/coupon.module';
     CatalogModule,
     CouponModule,
     CartModule,
+    OrdersModule,
   ],
   providers: [
     {

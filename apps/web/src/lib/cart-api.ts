@@ -24,6 +24,8 @@ export interface CartLine {
 export interface CartCoupon {
   code: string;
   type: 'PERCENTAGE' | 'FIXED_AMOUNT' | 'FREE_SHIPPING';
+  discount_value?: number;
+  max_discount_amount?: number | null;
   discount_amount: number;
   min_order_amount: number;
   is_valid: boolean;

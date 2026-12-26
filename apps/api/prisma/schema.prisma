@@ -76,6 +76,10 @@ model User {
   carts                 Cart[]
   couponUsages          CouponUsage[]
   createdCoupons        Coupon[]               @relation("CouponCreatedBy")
+  orders                Order[]                @relation("OrderCustomer")
+  cancelledOrders       Order[]                @relation("OrderCanceller")
+  orderStatusHistories  OrderStatusHistory[]
+  idempotencyKeys       IdempotencyKey[]
 
   @@index([status, createdAt(sort: Desc)], map: "idx_users_status_created")
   @@map("users")
@@ -281,6 +285,7 @@ model Product {
   variants      ProductVariant[]
   images        ProductImage[]
   wishlistItems WishlistItem[]
+  orderItems    OrderItem[]
 
   @@index([categoryId, status, createdAt(sort: Desc)], map: "idx_products_cat_status_created")
   @@index([status, minPrice], map: "idx_products_status_min_price")
@@ -344,6 +349,7 @@ model ProductVariant {
   stockReservations     StockReservation[]
   inventoryTransactions InventoryTransaction[]
   cartItems             CartItem[]
+  orderItems            OrderItem[]
 
   @@index([productId, isActive], map: "idx_product_variants_product_active")
   @@map("product_variants")
@@ -432,6 +438,7 @@ model Warehouse {
   inventoryItems        InventoryItem[]
   stockReservations     StockReservation[]
   inventoryTransactions InventoryTransaction[]
+  orders                Order[]
 
   @@map("warehouses")
 }
@@ -700,4 +707,186 @@ model CouponUsage {
   @@unique([couponId, orderId], map: "uq_coupon_usages_coupon_order")
   @@index([couponId, userId], map: "idx_coupon_usages_coupon_user")
   @@map("coupon_usages")
+}
+
+// ============================================================================
+// GROUP 5 & 9B: ORDERS, ORDER SNAPSHOTS, 4-AXIS STATUS & IDEMPOTENCY — Issue #8
+// Spec: docs/database_spec.md (§5.1-§5.3, §9B.2), docs/srs/05-order-and-return.md
+// ============================================================================
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PENDING_CONFIRMATION
+  CONFIRMED
+  PACKING
+  DELIVERED
+  COMPLETED
+  CANCELLED
+
+  @@map("order_status_enum")
+}
+
+enum PaymentStatus {
+  UNPAID
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  REFUND_PENDING
+  PARTIALLY_REFUNDED
+  REFUNDED
+
+  @@map("payment_status_enum")
+}
+
+enum ShipmentStatus {
+  NOT_CREATED
+  READY_TO_PICK
+  PICKING
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  DELIVERY_FAILED
+  RETURNING
+  RETURNED
+  CANCELLED
+
+  @@map("shipment_status_enum")
+}
+
+enum ReturnStatus {
+  NONE
+  REQUESTED
+  APPROVED
+  REJECTED
+  RETURN_SHIPPING
+  ITEM_RECEIVED
+  REFUND_PENDING
+  REFUNDED
+  CANCELLED_BY_CUSTOMER
+
+  @@map("return_status_enum")
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+  FAILED_RETRYABLE
+
+  @@map("idempotency_status_enum")
+}
+
+model Order {
+  id                      String         @id @db.Uuid
+  orderCode               String         @unique(map: "uq_orders_order_code") @map("order_code") @db.VarChar(32)
+  userId                  String         @map("user_id") @db.Uuid
+  warehouseId             String         @map("warehouse_id") @db.Uuid
+  idempotencyKey          String         @map("idempotency_key") @db.Uuid
+  orderStatus             OrderStatus    @map("order_status")
+  paymentStatus           PaymentStatus  @map("payment_status")
+  shipmentStatus          ShipmentStatus @default(NOT_CREATED) @map("shipment_status")
+  returnStatus            ReturnStatus   @default(NONE) @map("return_status")
+  paymentMethod           String         @map("payment_method") @db.VarChar(20)
+  subtotalAmount          BigInt         @map("subtotal_amount")
+  productDiscountAmount   BigInt         @default(0) @map("product_discount_amount")
+  shippingFee             BigInt         @default(0) @map("shipping_fee")
+  shippingDiscountAmount  BigInt         @default(0) @map("shipping_discount_amount")
+  shippingFeeSource       String         @default("FALLBACK") @map("shipping_fee_source") @db.VarChar(20)
+  grandTotal              BigInt         @map("grand_total")
+  shippingAddressSnapshot Json           @map("shipping_address_snapshot") @db.JsonB
+  couponSnapshots         Json           @default("[]") @map("coupon_snapshots") @db.JsonB
+  customerNote            String?        @map("customer_note") @db.VarChar(500)
+  internalNote            String?        @map("internal_note") @db.VarChar(500)
+  cancelReason            String?        @map("cancel_reason") @db.VarChar(500)
+  cancelledBy             String?        @map("cancelled_by") @db.Uuid
+  paymentExpiresAt        DateTime?      @map("payment_expires_at") @db.Timestamptz
+  confirmedAt             DateTime?      @map("confirmed_at") @db.Timestamptz
+  pickedUpAt              DateTime?      @map("picked_up_at") @db.Timestamptz
+  deliveredAt             DateTime?      @map("delivered_at") @db.Timestamptz
+  completedAt             DateTime?      @map("completed_at") @db.Timestamptz
+  cancelledAt             DateTime?      @map("cancelled_at") @db.Timestamptz
+  createdAt               DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt               DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+
+  user          User                 @relation("OrderCustomer", fields: [userId], references: [id], onDelete: Restrict)
+  warehouse     Warehouse            @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  canceller     User?                @relation("OrderCanceller", fields: [cancelledBy], references: [id], onDelete: SetNull)
+  items         OrderItem[]
+  statusHistory OrderStatusHistory[]
+
+  @@unique([userId, idempotencyKey], map: "uq_orders_idempotency_key")
+  @@index([userId, createdAt(sort: Desc)], map: "idx_orders_user_created")
+  @@index([orderStatus, createdAt(sort: Desc)], map: "idx_orders_status_created")
+  @@index([paymentStatus, shipmentStatus, createdAt(sort: Desc)], map: "idx_orders_payment_shipment")
+  @@map("orders")
+}
+
+model OrderItem {
+  id                    String   @id @db.Uuid
+  orderId               String   @map("order_id") @db.Uuid
+  productId             String   @map("product_id") @db.Uuid
+  variantId             String   @map("variant_id") @db.Uuid
+  productNameSnapshot   String   @map("product_name_snapshot") @db.VarChar(200)
+  variantLabelSnapshot  String   @map("variant_label_snapshot") @db.VarChar(150)
+  skuSnapshot           String   @map("sku_snapshot") @db.VarChar(64)
+  imageUrlSnapshot      String   @map("image_url_snapshot") @db.VarChar(500)
+  originalPriceSnapshot BigInt?  @map("original_price_snapshot")
+  unitPriceSnapshot     BigInt   @map("unit_price_snapshot")
+  weightGramsSnapshot   Int      @default(300) @map("weight_grams_snapshot")
+  quantity              Int
+  lineSubtotal          BigInt   @map("line_subtotal")
+  allocatedDiscount     BigInt   @default(0) @map("allocated_discount")
+  lineTotal             BigInt   @map("line_total")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  order   Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  product Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@index([orderId], map: "idx_order_items_order_id")
+  @@index([productId, createdAt(sort: Desc)], map: "idx_order_items_product_created")
+  @@index([variantId], map: "idx_order_items_variant_id")
+  @@map("order_items")
+}
+
+model OrderStatusHistory {
+  id         BigInt   @id @default(autoincrement())
+  orderId    String   @map("order_id") @db.Uuid
+  axis       String   @db.VarChar(20)
+  fromStatus String?  @map("from_status") @db.VarChar(30)
+  toStatus   String   @map("to_status") @db.VarChar(30)
+  actorType  String   @map("actor_type") @db.VarChar(20)
+  actorId    String?  @map("actor_id") @db.Uuid
+  reason     String?  @db.VarChar(500)
+  metadata   Json?    @db.JsonB
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt(sort: Asc)], map: "idx_order_status_hist_order_created")
+  @@map("order_status_history")
+}
+
+model IdempotencyKey {
+  id                 String            @id @db.Uuid
+  userId             String?           @map("user_id") @db.Uuid
+  endpoint           String            @db.VarChar(120)
+  idempotencyKey     String            @map("idempotency_key") @db.Uuid
+  requestHash        String            @map("request_hash") @db.Char(64)
+  status             IdempotencyStatus @default(PROCESSING)
+  responseStatusCode Int?              @map("response_status_code")
+  responseBody       Json?             @map("response_body") @db.JsonB
+  resourceType       String?           @map("resource_type") @db.VarChar(40)
+  resourceId         String?           @map("resource_id") @db.Uuid
+  expiresAt          DateTime          @map("expires_at") @db.Timestamptz
+  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, endpoint, idempotencyKey], map: "uq_idempotency_scope")
+  @@index([expiresAt], map: "idx_idempotency_expires")
+  @@map("idempotency_keys")
 }
