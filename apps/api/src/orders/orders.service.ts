@@ -1,4 +1,5 @@
 import {
+  forwardRef,
   HttpStatus,
   Inject,
   Injectable,
@@ -24,6 +25,7 @@ import { uuidv7 } from '../common/uuidv7';
 import { CouponService } from '../coupon/coupon.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { JOB_QUEUE, type JobQueue } from '../job-queue/job-queue.interface';
+import { PaymentsService } from '../payments/payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AddressesService } from '../users/addresses.service';
 import {
@@ -89,6 +91,9 @@ export class OrdersService implements OnModuleInit {
     private readonly cart: CartService,
     private readonly addresses: AddressesService,
     @Optional() @Inject(JOB_QUEUE) private readonly jobQueue?: JobQueue,
+    @Optional()
+    @Inject(forwardRef(() => PaymentsService))
+    private readonly payments?: PaymentsService,
   ) {}
 
   onModuleInit(): void {
@@ -568,6 +573,18 @@ export class OrdersService implements OnModuleInit {
           },
         });
 
+        // 11b. Create 1-1 Payment record atomically via PaymentsService (Table Ownership)
+        if (this.payments) {
+          await this.payments.createInitialPaymentInTx(tx, {
+            orderId: createdOrder.id,
+            method: effectivePaymentMethod,
+            status: paymentStatus,
+            amount: grandTotal,
+            expiresAt: paymentExpiresAt,
+            paidAt: paymentStatus === 'PAID' ? confirmedAt ?? new Date() : null,
+          });
+        }
+
         // 12. Remove ordered SKUs from Customer's active cart
         await this.cart.removeOrderedVariantsFromCart(
           userId,
@@ -625,15 +642,50 @@ export class OrdersService implements OnModuleInit {
   }
 
   /**
+   * Table-ownership public API for PaymentsModule to sync Order payment/order status
+   * and append order_status_history inside an existing Prisma transaction.
+   */
+  async syncOrderPaymentInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      orderId: string;
+      paymentStatus: PaymentStatus;
+      nextOrderStatus?: OrderStatus;
+      confirmedAt?: Date | null;
+      historyEntries?: Prisma.OrderStatusHistoryCreateManyInput[];
+    },
+  ): Promise<void> {
+    await tx.order.update({
+      where: { id: input.orderId },
+      data: {
+        paymentStatus: input.paymentStatus,
+        ...(input.nextOrderStatus ? { orderStatus: input.nextOrderStatus } : {}),
+        ...(input.confirmedAt !== undefined ? { confirmedAt: input.confirmedAt } : {}),
+      },
+    });
+    if (input.historyEntries && input.historyEntries.length > 0) {
+      await tx.orderStatusHistory.createMany({ data: input.historyEntries });
+    }
+  }
+
+  /**
    * Releases stock reservation + coupon usage and cancels an unpaid ONLINE order on PAYMENT_TIMEOUT.
-   * Safe & idempotent: only transitions when order_status is still PENDING_PAYMENT,
-   * and safe when stock_reservations were already transitioned to EXPIRED by sweep/lazy-release.
+   * Per FR-07-10 / UC-07-05: performs a final ZaloPay query before cancelling so orders
+   * that were just paid (missed webhook) are settled instead of wrongly cancelled.
    */
   async expirePendingPaymentOrder(
     orderId: string,
     reason = 'PAYMENT_TIMEOUT',
     outerTx?: Prisma.TransactionClient,
   ): Promise<{ expired: boolean; order_id: string }> {
+    // Final gateway check outside any open DB transaction (FR-07-10)
+    if (!outerTx && this.payments) {
+      const settledAsPaid = await this.payments.trySettleOrderBeforeExpiry(orderId);
+      if (settledAsPaid) {
+        return { expired: false, order_id: orderId };
+      }
+    }
+
     const run = async (tx: Prisma.TransactionClient) => {
       const updated = await tx.order.updateMany({
         where: { id: orderId, orderStatus: 'PENDING_PAYMENT' },
@@ -650,6 +702,11 @@ export class OrdersService implements OnModuleInit {
 
       await this.inventory.releaseReservation(orderId, null, reason, tx);
       await this.coupons.releaseUsage(tx, orderId);
+
+      // Sync 1-1 payment and pending transactions to EXPIRED via PaymentsService (Table Ownership)
+      if (this.payments) {
+        await this.payments.expirePaymentsForOrderInTx(tx, orderId);
+      }
 
       await tx.orderStatusHistory.createMany({
         data: [
@@ -739,6 +796,14 @@ export class OrdersService implements OnModuleInit {
 
       await this.inventory.releaseReservation(order.id, userId, reason, tx);
       await this.coupons.releaseUsage(tx, order.id);
+
+      if (nextPaymentStatus !== order.paymentStatus && this.payments) {
+        await this.payments.syncPaymentStatusForOrderCancelInTx(
+          tx,
+          order.id,
+          nextPaymentStatus,
+        );
+      }
 
       const historyEntries: Prisma.OrderStatusHistoryCreateManyInput[] = [
         {

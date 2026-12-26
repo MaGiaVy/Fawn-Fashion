@@ -6,10 +6,12 @@ import * as cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { getJwtAccessSecret } from './auth/jwt-auth.guard';
+import { assertPaymentSecurityConfig } from './payments/payments.types';
 
 async function bootstrap(): Promise<void> {
-  // Fail fast if required JWT secrets are missing in non-dev environments (security_spec.md §8)
+  // Fail fast if required JWT secrets or payment security guards are misconfigured (security_spec.md §5.3 & §8)
   getJwtAccessSecret();
+  assertPaymentSecurityConfig();
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 

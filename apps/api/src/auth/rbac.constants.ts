@@ -23,8 +23,13 @@ export const PERMISSIONS = {
   WAREHOUSE_MANAGE: 'warehouse.manage',
   COUPONS_READ: 'coupons.read',
   COUPONS_MANAGE: 'coupons.manage',
+  PAYMENTS_READ: 'payments.read',
+  PAYMENTS_REFUND: 'payments.refund',
+  PAYMENTS_RECONCILE: 'payments.reconcile',
+  PAYMENTS_EXPORT: 'payments.export',
   SHIPPING_CONFIG: 'shipping.config',
   SYSTEM_JOBS_MANAGE: 'system.jobs.manage',
+  SYSTEM_WEBHOOKS_SIMULATE: 'system.webhooks.simulate',
   USERS_CUSTOMER_READ: 'users.customer.read',
   USERS_CUSTOMER_LOCK: 'users.customer.lock',
   USERS_STAFF_READ: 'users.staff.read',
@@ -122,6 +127,11 @@ export const PERMISSION_DEFINITIONS: Array<{
   { id: '01950000-0000-7000-7100-000000000026', key: PERMISSIONS.SHIPPING_CONFIG, module: 'shipping', description: 'Đồng bộ và cấu hình địa giới hành chính GHN' },
   { id: '01950000-0000-7000-7100-000000000027', key: PERMISSIONS.COUPONS_READ, module: 'coupons', description: 'Xem danh sách coupon và lịch sử sử dụng' },
   { id: '01950000-0000-7000-7100-000000000028', key: PERMISSIONS.COUPONS_MANAGE, module: 'coupons', description: 'Tạo, sửa, tạm ngưng và kết thúc coupon' },
+  { id: '01950000-0000-7000-7100-000000000029', key: PERMISSIONS.PAYMENTS_READ, module: 'payments', description: 'Xem danh sách giao dịch thanh toán và nhật ký webhook' },
+  { id: '01950000-0000-7000-7100-000000000030', key: PERMISSIONS.PAYMENTS_REFUND, module: 'payments', description: 'Khởi tạo và xử lý hoàn tiền cho đơn hàng' },
+  { id: '01950000-0000-7000-7100-000000000031', key: PERMISSIONS.PAYMENTS_RECONCILE, module: 'payments', description: 'Đối soát giao dịch ZaloPay và xác nhận thu COD' },
+  { id: '01950000-0000-7000-7100-000000000032', key: PERMISSIONS.PAYMENTS_EXPORT, module: 'payments', description: 'Xuất báo cáo đối soát thanh toán CSV' },
+  { id: '01950000-0000-7000-7100-000000000033', key: PERMISSIONS.SYSTEM_WEBHOOKS_SIMULATE, module: 'system', description: 'Mô phỏng webhook ở môi trường demo/staging' },
 ];
 
 export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
@@ -148,6 +158,11 @@ export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
     PERMISSIONS.AUDIT_LOGS_READ,
     PERMISSIONS.COUPONS_READ,
     PERMISSIONS.COUPONS_MANAGE,
+    PERMISSIONS.PAYMENTS_READ,
+    PERMISSIONS.PAYMENTS_REFUND,
+    PERMISSIONS.PAYMENTS_RECONCILE,
+    PERMISSIONS.PAYMENTS_EXPORT,
+    PERMISSIONS.SYSTEM_WEBHOOKS_SIMULATE,
   ],
   [ROLE_CODES.WAREHOUSE_MANAGER]: [
     PERMISSIONS.CATALOG_READ,
@@ -163,6 +178,7 @@ export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
     PERMISSIONS.USERS_CUSTOMER_READ,
     PERMISSIONS.DASHBOARD_ORDERS_READ,
     PERMISSIONS.COUPONS_READ,
+    PERMISSIONS.PAYMENTS_READ,
   ],
   [ROLE_CODES.CS_STAFF]: [
     PERMISSIONS.CATALOG_READ,
@@ -170,6 +186,7 @@ export const ROLE_PERMISSION_MATRIX: Record<RoleCode, PermissionKey[]> = {
     PERMISSIONS.USERS_CUSTOMER_READ,
     PERMISSIONS.DASHBOARD_ORDERS_READ,
     PERMISSIONS.COUPONS_READ,
+    PERMISSIONS.PAYMENTS_READ,
   ],
   [ROLE_CODES.CUSTOMER]: [
     PERMISSIONS.CUSTOMER_SELF_READ,

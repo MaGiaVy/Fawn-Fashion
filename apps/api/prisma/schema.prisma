@@ -80,6 +80,8 @@ model User {
   cancelledOrders       Order[]                @relation("OrderCanceller")
   orderStatusHistories  OrderStatusHistory[]
   idempotencyKeys       IdempotencyKey[]
+  reconciledPayments    Payment[]              @relation("PaymentReconciler")
+  processedRefunds      Refund[]               @relation("RefundProcessor")
 
   @@index([status, createdAt(sort: Desc)], map: "idx_users_status_created")
   @@map("users")
@@ -814,6 +816,7 @@ model Order {
   canceller     User?                @relation("OrderCanceller", fields: [cancelledBy], references: [id], onDelete: SetNull)
   items         OrderItem[]
   statusHistory OrderStatusHistory[]
+  payment       Payment?
 
   @@unique([userId, idempotencyKey], map: "uq_orders_idempotency_key")
   @@index([userId, createdAt(sort: Desc)], map: "idx_orders_user_created")
@@ -889,4 +892,112 @@ model IdempotencyKey {
   @@unique([userId, endpoint, idempotencyKey], map: "uq_idempotency_scope")
   @@index([expiresAt], map: "idx_idempotency_expires")
   @@map("idempotency_keys")
+}
+
+// ============================================================================
+// GROUP 6: PAYMENTS, PAYMENT TRANSACTIONS, REFUNDS & WEBHOOK LOGS — Issue #9
+// Spec: docs/database_spec.md (§6.1-§6.4, §4.4), docs/srs/06-payment-and-shipping.md
+// ============================================================================
+
+enum RefundStatus {
+  REFUND_PENDING
+  SUCCEEDED
+  FAILED
+
+  @@map("refund_status_enum")
+}
+
+model Payment {
+  id                    String        @id @db.Uuid
+  orderId               String        @unique(map: "uq_payments_order_id") @map("order_id") @db.Uuid
+  method                String        @db.VarChar(20)
+  status                PaymentStatus
+  amount                BigInt
+  totalRefundedAmount   BigInt        @default(0) @map("total_refunded_amount")
+  currency              String        @default("VND") @db.Char(3)
+  codCollected          Boolean       @default(false) @map("cod_collected")
+  latePaymentFlag       Boolean       @default(false) @map("late_payment_flag")
+  overpaymentFlag       Boolean       @default(false) @map("overpayment_flag")
+  reconciliationStatus  String        @default("UNRECONCILED") @map("reconciliation_status") @db.VarChar(20)
+  reconciliationNote    String?       @map("reconciliation_note") @db.VarChar(500)
+  reconciledBy          String?       @map("reconciled_by") @db.Uuid
+  reconciledAt          DateTime?     @map("reconciled_at") @db.Timestamptz
+  expiresAt             DateTime?     @map("expires_at") @db.Timestamptz
+  paidAt                DateTime?     @map("paid_at") @db.Timestamptz
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  order        Order                @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  reconciler   User?                @relation("PaymentReconciler", fields: [reconciledBy], references: [id], onDelete: SetNull)
+  transactions PaymentTransaction[]
+  refunds      Refund[]
+
+  @@index([reconciliationStatus, method, paidAt(sort: Desc)], map: "idx_payments_reconcile")
+  @@map("payments")
+}
+
+model PaymentTransaction {
+  id                   String    @id @db.Uuid
+  paymentId            String    @map("payment_id") @db.Uuid
+  attemptNo            Int       @default(1) @map("attempt_no") @db.SmallInt
+  gateway              String    @db.VarChar(30)
+  appTransId           String    @unique(map: "uq_pay_tx_app_trans_id") @map("app_trans_id") @db.VarChar(64)
+  gatewayTransactionId String?   @map("gateway_transaction_id") @db.VarChar(100)
+  idempotencyKey       String    @unique(map: "uq_pay_tx_idempotency_key") @map("idempotency_key") @db.Uuid
+  amount               BigInt
+  status               String    @default("PENDING") @db.VarChar(20)
+  zpTransToken         String?   @map("zp_trans_token") @db.VarChar(255)
+  paymentUrl           String?   @map("payment_url") @db.VarChar(1000)
+  source               String?   @db.VarChar(30)
+  gatewayResponse      Json?     @map("gateway_response") @db.JsonB
+  queryRetryCount      Int       @default(0) @map("query_retry_count") @db.SmallInt
+  completedAt          DateTime? @map("completed_at") @db.Timestamptz
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@unique([paymentId, attemptNo], map: "uq_pay_tx_payment_attempt")
+  @@map("payment_transactions")
+}
+
+model Refund {
+  id              String       @id @db.Uuid
+  paymentId       String       @map("payment_id") @db.Uuid
+  returnRequestId String?      @map("return_request_id") @db.Uuid
+  idempotencyKey  String       @unique(map: "uq_refunds_idempotency") @map("idempotency_key") @db.Uuid
+  channel         String       @db.VarChar(30)
+  amount          BigInt
+  status          RefundStatus @default(REFUND_PENDING)
+  reason          String       @db.VarChar(500)
+  gatewayRefundId String?      @map("gateway_refund_id") @db.VarChar(100)
+  bankTransferRef String?      @map("bank_transfer_ref") @db.VarChar(100)
+  refundProofUrl  String?      @map("refund_proof_url") @db.VarChar(500)
+  processedBy     String?      @map("processed_by") @db.Uuid
+  refundedAt      DateTime?    @map("refunded_at") @db.Timestamptz
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  payment   Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  processor User?   @relation("RefundProcessor", fields: [processedBy], references: [id], onDelete: SetNull)
+
+  @@index([paymentId, createdAt(sort: Desc)], map: "idx_refunds_payment_id")
+  @@map("refunds")
+}
+
+model PaymentWebhookLog {
+  id                   BigInt   @id @default(autoincrement())
+  gateway              String   @db.VarChar(30)
+  appTransId           String?  @map("app_trans_id") @db.VarChar(64)
+  gatewayTransactionId String?  @map("gateway_transaction_id") @db.VarChar(100)
+  signatureValid       Boolean  @default(false) @map("signature_valid")
+  duplicateIgnored     Boolean  @default(false) @map("duplicate_ignored")
+  httpStatusReturned   Int?     @map("http_status_returned") @db.SmallInt
+  rawPayload           Json     @map("raw_payload") @db.JsonB
+  headers              Json?    @db.JsonB
+  errorMessage         String?  @map("error_message") @db.VarChar(500)
+  receivedAt           DateTime @default(now()) @map("received_at") @db.Timestamptz
+
+  @@index([appTransId, receivedAt(sort: Desc)], map: "idx_pay_webhook_app_trans")
+  @@map("payment_webhook_logs")
 }

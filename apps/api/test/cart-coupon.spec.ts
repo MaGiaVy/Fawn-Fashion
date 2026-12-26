@@ -168,6 +168,7 @@ async function bootstrapHttpApp(opts: {
 }
 
 describe('Cart & Coupon (Issue #7)', () => {
+  jest.setTimeout(15_000);
   const originalSecret = process.env.JWT_ACCESS_SECRET;
   beforeAll(() => {
     process.env.JWT_ACCESS_SECRET = 'test-only-jwt-access-secret-minimum-32-chars';

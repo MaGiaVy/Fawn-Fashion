@@ -27,6 +27,7 @@ import {
   ORDER_COD_MAX_AMOUNT,
   type OrderData,
 } from '@/lib/orders-api';
+import { initPaymentRequest } from '@/lib/payments-api';
 import { formatVnd, type Era } from '@/lib/storefront-data';
 
 const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -119,6 +120,7 @@ function CheckoutPageInner() {
   const [savingAddress, setSavingAddress] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [initiatingPayment, setInitiatingPayment] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdOrder, setCreatedOrder] = useState<OrderData | null>(null);
   const [remainingMs, setRemainingMs] = useState<number>(15 * 60 * 1000);
@@ -279,6 +281,34 @@ function CheckoutPageInner() {
       setCouponInput('');
     } finally {
       setCouponBusy(false);
+    }
+  };
+
+  const handleStartZaloPay = async () => {
+    if (!createdOrder) return;
+    setInitiatingPayment(true);
+    setErrorMsg(null);
+    try {
+      const returnUrl = `${window.location.origin}/checkout/result?orderCode=${encodeURIComponent(createdOrder.order_code)}&era=${isClassic ? '1968' : '2026'}`;
+      const intent = await initPaymentRequest(
+        {
+          order_code: createdOrder.order_code,
+          payment_method: 'ZALOPAY',
+          return_url: returnUrl,
+        },
+        generateIdempotencyKey(),
+      );
+      if (intent.payment_url) {
+        window.location.assign(intent.payment_url);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Không thể khởi tạo liên kết thanh toán ZaloPay.',
+      );
+    } finally {
+      setInitiatingPayment(false);
     }
   };
 
@@ -617,12 +647,44 @@ function CheckoutPageInner() {
                 </div>
 
                 <div className="flex flex-col gap-2 pt-2">
+                  {createdOrder.payment_method === 'ZALOPAY' &&
+                    createdOrder.order_status === 'PENDING_PAYMENT' && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={initiatingPayment || remainingMs <= 0}
+                          onClick={() => void handleStartZaloPay()}
+                          className={
+                            isClassic
+                              ? 'block w-full bg-primary py-2.5 text-center font-label text-label-md uppercase text-on-primary disabled:opacity-50'
+                              : 'block w-full bg-ink py-2.5 text-center font-label text-label-md uppercase text-on-ink disabled:opacity-50'
+                          }
+                        >
+                          {initiatingPayment
+                            ? 'Đang chuyển sang ZaloPay...'
+                            : 'Thanh toán qua ZaloPay ngay'}
+                        </button>
+                        <Link
+                          href={`/checkout/result?orderCode=${encodeURIComponent(createdOrder.order_code)}&era=${isClassic ? '1968' : '2026'}`}
+                          className={
+                            isClassic
+                              ? 'block w-full border border-primary py-2.5 text-center font-label text-label-md uppercase text-primary'
+                              : 'block w-full border border-ink py-2.5 text-center font-label text-label-md uppercase text-ink'
+                          }
+                        >
+                          Theo dõi & Thanh toán lại
+                        </Link>
+                      </>
+                    )}
                   <Link
                     href={isClassic ? '/catalog?era=1968' : '/catalog'}
                     className={
-                      isClassic
-                        ? 'block w-full bg-primary py-2.5 text-center font-label text-label-md uppercase text-on-primary'
-                        : 'block w-full bg-ink py-2.5 text-center font-label text-label-md uppercase text-on-ink'
+                      createdOrder.payment_method === 'ZALOPAY' &&
+                      createdOrder.order_status === 'PENDING_PAYMENT'
+                        ? 'block w-full border border-roast py-2.5 text-center font-label text-label-md uppercase'
+                        : isClassic
+                          ? 'block w-full bg-primary py-2.5 text-center font-label text-label-md uppercase text-on-primary'
+                          : 'block w-full bg-ink py-2.5 text-center font-label text-label-md uppercase text-on-ink'
                     }
                   >
                     Tiếp tục mua sắm

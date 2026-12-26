@@ -4,6 +4,7 @@ import { CatalogModule } from '../catalog/catalog.module';
 import { CouponModule } from '../coupon/coupon.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { JobQueueModule } from '../job-queue/job-queue.module';
+import { PaymentsModule } from '../payments/payments.module';
 import { UsersModule } from '../users/users.module';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
@@ -11,6 +12,7 @@ import { OrdersService } from './orders.service';
 @Module({
   imports: [
     forwardRef(() => CatalogModule),
+    forwardRef(() => PaymentsModule),
     InventoryModule,
     CouponModule,
     CartModule,
