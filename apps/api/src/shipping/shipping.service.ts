@@ -1416,6 +1416,15 @@ export class ShippingService implements OnModuleInit {
         nextOrderStatus = 'CANCELLED';
         cancelledAt = input.occurredAt;
         cancelReason = 'DELIVERY_FAILED_RETURNED';
+
+        // Idempotent atomic commitStockOut in case PICKED_UP webhook was missed before RETURNED
+        await this.inventory.commitStockOut(
+          order.id,
+          input.actorId,
+          order.orderCode,
+          tx,
+        );
+
         historyEntries.push({
           orderId: order.id,
           axis: 'ORDER',

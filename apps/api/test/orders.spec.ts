@@ -934,10 +934,7 @@ describe('OrdersService — Atomic Checkout, Idempotency, Rollback & Snapshot', 
         payment_method: 'COD',
       },
     );
-    expect(h.cartMock.getSelectedItemsForOrder).toHaveBeenCalledWith(
-      CUSTOMER_A,
-      expect.anything(),
-    );
+    expect(h.cartMock.getSelectedItemsForOrder).toHaveBeenCalledWith(CUSTOMER_A);
     expect(cartOrder.order.items).toHaveLength(2);
     expect(cartOrder.order.subtotal_amount).toBe(2_000_000);
   });
@@ -1172,5 +1169,44 @@ describe('OrdersController — Supertest HTTP (Idempotency, ValidationPipe, Anti
       .send({ reason: 'Cố tình hủy đơn người khác' })
       .expect(404);
     expect(idorCancel.body.error.code).toBe('RESOURCE_NOT_FOUND');
+  });
+
+  it('calls shipping.calculateOrderShippingFee BEFORE prisma.$transaction and falls back safely to FALLBACK on GHN error/timeout', async () => {
+    const callOrder: string[] = [];
+    const origTx = harness.prismaMock.$transaction;
+    harness.prismaMock.$transaction = jest.fn(async (fn) => {
+      callOrder.push('db_tx');
+      return origTx(fn);
+    }) as typeof harness.prismaMock.$transaction;
+
+    const shippingMock = {
+      calculateOrderShippingFee: jest.fn(async () => {
+        callOrder.push('shipping_fee');
+        throw new Error('GHN Sandbox timeout after 5000ms');
+      }),
+    };
+
+    const ordersWithShipping = new OrdersService(
+      harness.prismaMock as unknown as PrismaService,
+      harness.productsMock as unknown as ProductsService,
+      harness.inventoryMock as unknown as InventoryService,
+      harness.couponsMock as unknown as CouponService,
+      harness.cartMock as unknown as CartService,
+      harness.addressesMock as unknown as AddressesService,
+      harness.jobQueueMock as never,
+      undefined,
+      shippingMock as never,
+    );
+
+    const created = await ordersWithShipping.createOrder(CUSTOMER_A, IDEM_KEY_3, {
+      address_id: ADDRESS_A,
+      payment_method: 'COD',
+      items: [{ sku_id: SKU_1, quantity: 1 }],
+    });
+
+    expect(callOrder).toEqual(['shipping_fee', 'db_tx']);
+    expect(created.order.shipping_fee_source).toBe('FALLBACK');
+    expect(created.order.shipping_fee).toBe(30_000);
+    expect(created.order.grand_total).toBe(1_230_000);
   });
 });

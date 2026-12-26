@@ -264,87 +264,97 @@ export class OrdersService implements OnModuleInit {
     }
 
     try {
-      const orderResponse = await this.prisma.$transaction(async (tx) => {
-        // 2. Validate shipping address ownership & snapshot (anti-IDOR 404)
-        const addressSnapshot = await this.addresses.findAddressSnapshotForUser(
-          userId,
-          input.address_id,
-          tx,
-        );
+      // 2. Validate shipping address ownership & snapshot (anti-IDOR 404)
+      const addressSnapshot = await this.addresses.findAddressSnapshotForUser(
+        userId,
+        input.address_id,
+      );
 
-        // 3. Resolve checkout items (re-validate selected cart lines or explicit SKU list)
-        let requestedItems: CreateOrderItemInput[] = [];
-        let effectiveCouponCodes = normalizedCouponCodes;
+      // 3. Resolve checkout items (re-validate selected cart lines or explicit SKU list)
+      let requestedItems: CreateOrderItemInput[] = [];
+      let effectiveCouponCodes = normalizedCouponCodes;
 
-        if (input.items && input.items.length > 0) {
-          requestedItems = this.mergeDuplicateItems(input.items);
-        } else {
-          const cartSelection = await this.cart.getSelectedItemsForOrder(
-            userId,
-            tx,
-          );
-          requestedItems = this.mergeDuplicateItems(cartSelection.items);
-          if (
-            input.coupon_codes === undefined &&
-            cartSelection.appliedCouponCodes.length > 0
-          ) {
-            effectiveCouponCodes = cartSelection.appliedCouponCodes;
-          }
+      if (input.items && input.items.length > 0) {
+        requestedItems = this.mergeDuplicateItems(input.items);
+      } else {
+        const cartSelection = await this.cart.getSelectedItemsForOrder(userId);
+        requestedItems = this.mergeDuplicateItems(cartSelection.items);
+        if (
+          input.coupon_codes === undefined &&
+          cartSelection.appliedCouponCodes.length > 0
+        ) {
+          effectiveCouponCodes = cartSelection.appliedCouponCodes;
         }
+      }
 
-        if (requestedItems.length === 0) {
+      if (requestedItems.length === 0) {
+        throw new BusinessException(
+          'VALIDATION_ERROR',
+          'Vui lòng chọn ít nhất 1 sản phẩm hợp lệ để đặt hàng.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+
+      // 4. Server-authoritative catalog lookup (Zero-Trust Client Pricing)
+      const skuIds = requestedItems.map((i) => i.sku_id);
+      const variantsMap = await this.products.findVariantsForCart(skuIds);
+
+      const resolvedLines = requestedItems.map((item) => {
+        const meta = variantsMap.get(item.sku_id);
+        if (!meta || !meta.isPurchasable) {
           throw new BusinessException(
-            'VALIDATION_ERROR',
-            'Vui lòng chọn ít nhất 1 sản phẩm hợp lệ để đặt hàng.',
+            'CART_SKU_UNAVAILABLE',
+            'Một số sản phẩm không còn kinh doanh hoặc đã bị ẩn.',
             HttpStatus.BAD_REQUEST,
+            [{ sku_id: item.sku_id }],
           );
         }
+        const unitPrice = BigInt(meta.currentPrice);
+        const lineSubtotal = unitPrice * BigInt(item.quantity);
+        return {
+          meta,
+          quantity: item.quantity,
+          unitPrice,
+          lineSubtotal,
+        };
+      });
 
-        // 4. Server-authoritative catalog lookup (Zero-Trust Client Pricing)
-        const skuIds = requestedItems.map((i) => i.sku_id);
-        const variantsMap = await this.products.findVariantsForCart(skuIds, tx);
+      const subtotalAmount = resolvedLines.reduce(
+        (sum, l) => sum + l.lineSubtotal,
+        0n,
+      );
+      const totalWeightGrams = resolvedLines.reduce(
+        (sum, l) => sum + (l.meta.weightGrams ?? 300) * l.quantity,
+        0,
+      );
 
-        const resolvedLines = requestedItems.map((item) => {
-          const meta = variantsMap.get(item.sku_id);
-          if (!meta || !meta.isPurchasable) {
-            throw new BusinessException(
-              'CART_SKU_UNAVAILABLE',
-              'Một số sản phẩm không còn kinh doanh hoặc đã bị ẩn.',
-              HttpStatus.BAD_REQUEST,
-              [{ sku_id: item.sku_id }],
-            );
-          }
-          const unitPrice = BigInt(meta.currentPrice);
-          const lineSubtotal = unitPrice * BigInt(item.quantity);
-          return {
-            meta,
-            quantity: item.quantity,
-            unitPrice,
-            lineSubtotal,
-          };
-        });
-
-        const subtotalAmount = resolvedLines.reduce(
-          (sum, l) => sum + l.lineSubtotal,
-          0n,
+      // Compute shipping fee BEFORE opening DB transaction so slow/failing GHN HTTP calls never time out PostgreSQL TX
+      let shippingQuote: { shippingFee: bigint; source: 'CARRIER' | 'FALLBACK' };
+      if (this.shipping) {
+        try {
+          shippingQuote = await this.shipping.calculateOrderShippingFee({
+            subtotalAmount,
+            totalWeightGrams,
+            toProvinceId: addressSnapshot.province_id,
+            toDistrictId: addressSnapshot.district_id,
+            toWardCode: addressSnapshot.ward_code,
+          });
+        } catch (err) {
+          if (err instanceof BusinessException) throw err;
+          shippingQuote = calculateFallbackShippingFee(
+            subtotalAmount,
+            addressSnapshot.province_id,
+          );
+        }
+      } else {
+        shippingQuote = calculateFallbackShippingFee(
+          subtotalAmount,
+          addressSnapshot.province_id,
         );
-        const totalWeightGrams = resolvedLines.reduce(
-          (sum, l) => sum + (l.meta.weightGrams ?? 300) * l.quantity,
-          0,
-        );
-        const { shippingFee, source: shippingFeeSource } = this.shipping
-          ? await this.shipping.calculateOrderShippingFee({
-              subtotalAmount,
-              totalWeightGrams,
-              toProvinceId: addressSnapshot.province_id,
-              toDistrictId: addressSnapshot.district_id,
-              toWardCode: addressSnapshot.ward_code,
-            })
-          : calculateFallbackShippingFee(
-              subtotalAmount,
-              addressSnapshot.province_id,
-            );
+      }
+      const { shippingFee, source: shippingFeeSource } = shippingQuote;
 
+      const orderResponse = await this.prisma.$transaction(async (tx) => {
         const orderId = uuidv7();
         const orderCode = generateOrderCode();
 

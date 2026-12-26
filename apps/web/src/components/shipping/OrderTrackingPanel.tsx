@@ -130,7 +130,13 @@ export function OrderTrackingPanel({ isClassic }: { isClassic: boolean }) {
 
   if (errorMsg) {
     return (
-      <div className="border border-primary bg-foam p-5 font-mono text-xs text-primary">
+      <div
+        className={
+          isClassic
+            ? 'border border-primary bg-foam p-5 font-mono text-xs text-primary'
+            : 'border border-ink bg-surface p-5 font-mono text-xs text-ink'
+        }
+      >
         {errorMsg}
       </div>
     );
@@ -145,7 +151,13 @@ export function OrderTrackingPanel({ isClassic }: { isClassic: boolean }) {
             : 'border border-ink/15 bg-bg p-6'
         }
       >
-        <p className="font-label text-label-md uppercase text-primary">
+        <p
+          className={
+            isClassic
+              ? 'font-label text-label-md uppercase text-primary'
+              : 'font-label text-label-md uppercase text-ink'
+          }
+        >
           {isClassic ? 'SỔ ĐƠN HÀNG · 1968' : 'ORDER & TRACKING'}
         </p>
         <h2
@@ -184,7 +196,13 @@ export function OrderTrackingPanel({ isClassic }: { isClassic: boolean }) {
     >
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-ink/15 pb-3">
         <div>
-          <p className="font-mono text-[10px] uppercase tracking-wider text-primary">
+          <p
+            className={
+              isClassic
+                ? 'font-mono text-[10px] uppercase tracking-wider text-primary'
+                : 'font-mono text-[10px] uppercase tracking-wider text-ink'
+            }
+          >
             {isClassic
               ? 'HÀNH TRÌNH BƯU KIỆN · GHN EXPRESS'
               : 'SHIPMENT TRACKING · GHN'}
@@ -270,7 +288,13 @@ export function OrderTrackingPanel({ isClassic }: { isClassic: boolean }) {
                 <p className="font-mono text-[10px] uppercase text-subtle">
                   Mã vận đơn GHN
                 </p>
-                <p className="font-mono text-base font-semibold text-primary">
+                <p
+                  className={
+                    isClassic
+                      ? 'font-mono text-base font-semibold text-primary'
+                      : 'font-mono text-base font-semibold text-ink'
+                  }
+                >
                   {tracking?.shipment?.tracking_code ?? 'Chưa tạo vận đơn'}
                 </p>
               </div>
@@ -300,7 +324,13 @@ export function OrderTrackingPanel({ isClassic }: { isClassic: boolean }) {
                 <p className="font-mono text-[10px] uppercase text-subtle">
                   Vận chuyển
                 </p>
-                <p className="mt-0.5 font-label text-xs uppercase text-primary">
+                <p
+                  className={
+                    isClassic
+                      ? 'mt-0.5 font-label text-xs uppercase text-primary'
+                      : 'mt-0.5 font-label text-xs uppercase text-ink'
+                  }
+                >
                   {SHIPMENT_STATUS_VI[
                     tracking?.shipment_status ?? selectedOrder.shipment_status
                   ] ?? selectedOrder.shipment_status}

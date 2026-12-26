@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
   UseGuards,
@@ -218,7 +219,7 @@ export class AdminShipmentsController {
   @RequirePermissions(PERMISSIONS.SHIPMENTS_MANAGE)
   async cancel(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') shipmentId: string,
+    @Param('id', new ParseUUIDPipe()) shipmentId: string,
     @Body() dto: CancelShipmentDto,
   ) {
     const data = await this.shipping.cancelShipment(
@@ -232,7 +233,7 @@ export class AdminShipmentsController {
   @Get('shipments/:id/label')
   @RequirePermissions(PERMISSIONS.SHIPMENTS_READ)
   async getLabel(
-    @Param('id') shipmentId: string,
+    @Param('id', new ParseUUIDPipe()) shipmentId: string,
     @Query('format') format?: string,
   ) {
     const parsedFormat: ShipmentLabelFormat =
@@ -246,7 +247,7 @@ export class AdminShipmentsController {
   @RequirePermissions(PERMISSIONS.SHIPMENTS_MANAGE)
   async syncGhn(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') shipmentId: string,
+    @Param('id', new ParseUUIDPipe()) shipmentId: string,
     @Body() dto: SyncShipmentDto,
   ) {
     const data = await this.shipping.syncShipmentWithGhn(
@@ -262,7 +263,7 @@ export class AdminShipmentsController {
   @RequirePermissions(PERMISSIONS.SHIPMENTS_MANAGE)
   async reconcileOrderShipment(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') orderId: string,
+    @Param('id', new ParseUUIDPipe()) orderId: string,
     @Body() dto: ReconcileOrderShipmentDto,
   ) {
     const data = await this.shipping.reconcileOrderShipment(
@@ -279,7 +280,7 @@ export class AdminShipmentsController {
   @RequirePermissions(PERMISSIONS.INVENTORY_RESTOCK)
   async restockReturned(
     @CurrentUser() user: AuthenticatedUser,
-    @Param('id') shipmentId: string,
+    @Param('id', new ParseUUIDPipe()) shipmentId: string,
     @Body() dto: RestockReturnedDto,
   ) {
     const data = await this.shipping.restockReturnedShipment(

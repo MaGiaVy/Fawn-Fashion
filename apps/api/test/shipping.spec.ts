@@ -1168,4 +1168,100 @@ describe('ShippingModule — HTTP & Supertest integration', () => {
     expect(harness.orders.get(ORDER_ZALOPAY_PAID_ID)?.orderStatus).toBe('DELIVERED');
     expect(harness.committedStockOutOrderIds.has(ORDER_ZALOPAY_PAID_ID)).toBe(true);
   });
+
+  it('commits stock out idempotently when RETURNED arrives after missed PICKED_UP so restock does not inflate on_hand_qty or leak reserved_qty', async () => {
+    const stockLedger = { onHandQty: 10, reservedQty: 2 };
+    harness.inventoryServiceMock.commitStockOut.mockImplementation(
+      async (orderId: string) => {
+        if (harness.committedStockOutOrderIds.has(orderId)) return 0;
+        harness.committedStockOutOrderIds.add(orderId);
+        stockLedger.onHandQty -= 2;
+        stockLedger.reservedQty -= 2;
+        return 1;
+      },
+    );
+    harness.inventoryServiceMock.restockReturnedOrderInTx.mockImplementation(
+      async (
+        _tx: unknown,
+        input: {
+          shipmentId: string;
+          items: Array<{ variantId: string; restockQty: number }>;
+        },
+      ) => {
+        const total = input.items.reduce((sum, i) => sum + i.restockQty, 0);
+        stockLedger.onHandQty += total;
+        harness.restockCalls.push({ shipmentId: input.shipmentId, totalRestocked: total });
+        return total;
+      },
+    );
+
+    activeUser = makeAuthUser(STAFF_USER, ROLE_CODES.ORDER_STAFF);
+    const created = await request(app.getHttpServer())
+      .post('/api/v1/admin/shipments')
+      .send({ order_id: ORDER_RETURN_ID })
+      .expect(201);
+
+    const shipmentId = created.body.data.id as string;
+    const trackingCode = created.body.data.tracking_code as string;
+    const validToken = harness.mockGhnAdapter.getExpectedWebhookToken();
+
+    // PICKED_UP webhook was missed; RETURNED arrives directly from READY_TO_PICK
+    const returnedRes = await request(app.getHttpServer())
+      .post('/api/v1/webhooks/ghn')
+      .set('x-ghn-webhook-token', validToken)
+      .send({
+        OrderCode: trackingCode,
+        Status: 'returned',
+        Time: '2026-12-26T16:30:00.000Z',
+      })
+      .expect(200);
+
+    expect(returnedRes.body.data.status).toBe('RETURNED');
+    expect(harness.committedStockOutOrderIds.has(ORDER_RETURN_ID)).toBe(true);
+    expect(stockLedger).toEqual({ onHandQty: 8, reservedQty: 0 });
+
+    // Warehouse inspects and restocks all 2 units: on_hand returns to 10 (not inflated to 12), reserved stays 0
+    activeUser = makeAuthUser(WAREHOUSE_USER, ROLE_CODES.WAREHOUSE_MANAGER);
+    const restockRes = await request(app.getHttpServer())
+      .post(`/api/v1/admin/shipments/${shipmentId}/restock-returned`)
+      .send({
+        items: [{ sku_id: SKU_1_ID, restock_qty: 2, damaged_qty: 0 }],
+        note: 'Hoàn nguyên vẹn 2 sản phẩm sau khi miss webhook picked',
+      })
+      .expect(200);
+
+    expect(restockRes.body.data.total_restocked_qty).toBe(2);
+    expect(stockLedger).toEqual({ onHandQty: 10, reservedQty: 0 });
+  });
+
+  it('rejects malformed UUID :id params with 400 on all 5 admin shipment/order routes', async () => {
+    activeUser = makeAuthUser(STAFF_USER, ROLE_CODES.ORDER_STAFF);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/shipments/not-a-uuid/cancel')
+      .send({ reason: 'Invalid UUID test' })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/admin/shipments/not-a-uuid/label')
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/shipments/not-a-uuid/sync-ghn')
+      .send({ note: 'Invalid UUID test' })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/orders/not-a-uuid/reconcile-shipment')
+      .send({ note: 'Invalid UUID test' })
+      .expect(400);
+
+    activeUser = makeAuthUser(WAREHOUSE_USER, ROLE_CODES.WAREHOUSE_MANAGER);
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/shipments/not-a-uuid/restock-returned')
+      .send({
+        items: [{ sku_id: SKU_1_ID, restock_qty: 1, damaged_qty: 0 }],
+      })
+      .expect(400);
+  });
 });
