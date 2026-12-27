@@ -33,6 +33,7 @@ import {
   PAYMENT_FAILED_JOB_TYPE,
 } from '../notifications/notifications.types';
 import { PaymentsService } from '../payments/payments.service';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ShippingService } from '../shipping/shipping.service';
 import { AddressesService } from '../users/addresses.service';
@@ -109,6 +110,7 @@ export class OrdersService implements OnModuleInit {
     @Optional()
     @Inject(forwardRef(() => ShippingService))
     private readonly shipping?: ShippingService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   onModuleInit(): void {
@@ -1285,8 +1287,9 @@ export class OrdersService implements OnModuleInit {
   async confirmOrderByAdmin(
     actorId: string,
     orderId: string,
+    actorRole = 'STAFF',
   ): Promise<OrderResponse> {
-    return this.prisma.$transaction(async (tx) => {
+    const serialized = await this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findUnique({ where: { id: orderId } });
       if (!order) {
         throw new BusinessException(
@@ -1326,14 +1329,26 @@ export class OrdersService implements OnModuleInit {
       });
       return this.serializeOrder(reloaded);
     });
+
+    await this.audit?.recordBestEffort({
+      actorId,
+      actorRole,
+      action: 'ORDER_CONFIRMED',
+      entityType: 'ORDER',
+      entityId: serialized.id,
+      oldValues: { order_status: 'PENDING_CONFIRMATION' },
+      newValues: { order_status: 'CONFIRMED', order_code: serialized.order_code },
+    });
+    return serialized;
   }
 
   /** Admin/Staff: move CONFIRMED order into PACKING. */
   async packOrderByAdmin(
     actorId: string,
     orderId: string,
+    actorRole = 'STAFF',
   ): Promise<OrderResponse> {
-    return this.prisma.$transaction(async (tx) => {
+    const serialized = await this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findUnique({ where: { id: orderId } });
       if (!order) {
         throw new BusinessException(
@@ -1380,6 +1395,17 @@ export class OrdersService implements OnModuleInit {
       });
       return this.serializeOrder(reloaded);
     });
+
+    await this.audit?.recordBestEffort({
+      actorId,
+      actorRole,
+      action: 'ORDER_PACKING_STARTED',
+      entityType: 'ORDER',
+      entityId: serialized.id,
+      oldValues: { order_status: 'CONFIRMED' },
+      newValues: { order_status: 'PACKING', order_code: serialized.order_code },
+    });
+    return serialized;
   }
 
   /**
@@ -1391,6 +1417,7 @@ export class OrdersService implements OnModuleInit {
     actorId: string,
     orderId: string,
     rawReason: string,
+    actorRole = 'STAFF',
   ): Promise<OrderResponse> {
     const reason = sanitizePlainText(rawReason) ?? 'Nhân viên hủy đơn hàng';
 
@@ -1557,6 +1584,24 @@ export class OrdersService implements OnModuleInit {
         },
       })
       .catch(() => undefined);
+
+    await this.audit?.recordBestEffort({
+      actorId,
+      actorRole,
+      action: 'ORDER_CANCELLED_BY_ADMIN',
+      entityType: 'ORDER',
+      entityId: cancelled.id,
+      oldValues: {
+        order_status: preCheck.orderStatus,
+        payment_status: preCheck.paymentStatus,
+      },
+      newValues: {
+        order_status: cancelled.order_status,
+        payment_status: cancelled.payment_status,
+        order_code: cancelled.order_code,
+        reason,
+      },
+    });
 
     return cancelled;
   }

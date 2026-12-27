@@ -26,6 +26,7 @@ import {
   MinLength,
 } from 'class-validator';
 import type { Response } from 'express';
+import { resolvePrimaryRole } from '../audit/audit.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -174,6 +175,7 @@ export class AdminPaymentsController {
       paymentId,
       user.id,
       dto.note,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }
@@ -190,6 +192,7 @@ export class AdminPaymentsController {
       paymentId,
       user.id,
       dto.note,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }
@@ -206,6 +209,7 @@ export class AdminPaymentsController {
       paymentId,
       user.id,
       dto.note,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }
@@ -216,7 +220,11 @@ export class AdminPaymentsController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: BatchReconcilePaymentsDto,
   ) {
-    const data = await this.payments.batchUpdateReconciliation(dto, user.id);
+    const data = await this.payments.batchUpdateReconciliation(
+      dto,
+      user.id,
+      resolvePrimaryRole(user.roles),
+    );
     return okResponse(data);
   }
 
@@ -228,7 +236,12 @@ export class AdminPaymentsController {
     @Body() dto: CreateRefundDto,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const result = await this.payments.createRefund(user.id, idempotencyKey, dto);
+    const result = await this.payments.createRefund(
+      user.id,
+      idempotencyKey,
+      dto,
+      resolvePrimaryRole(user.roles),
+    );
     if (result.replayed) {
       res.setHeader('Idempotent-Replayed', 'true');
     }
@@ -248,6 +261,7 @@ export class AdminPaymentsController {
       user.id,
       simSecret,
       dto,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }

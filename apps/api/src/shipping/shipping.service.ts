@@ -35,6 +35,7 @@ import {
   isWebhookSimulationEnabled,
   redactSensitivePayload,
 } from '../payments/payments.types';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AddressesService } from '../users/addresses.service';
 import { ShippingLocationsService } from './ghn-locations.service';
@@ -137,6 +138,7 @@ export class ShippingService implements OnModuleInit {
     @Inject(SHIPPING_CARRIER_ADAPTER)
     private readonly carrier: ShippingCarrierAdapter,
     @Optional() @Inject(JOB_QUEUE) private readonly jobQueue?: JobQueue,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   onModuleInit(): void {
@@ -151,18 +153,27 @@ export class ShippingService implements OnModuleInit {
     actorId: string | null,
     targetId: string,
     details: Record<string, unknown>,
+    actorRole?: string,
   ): void {
-    // shortcut: persist audit_logs in #13, when AuditLogsModule & audit_logs table are added
+    const redacted = redactSensitivePayload(details) as Record<string, unknown>;
     this.logger.log(
       JSON.stringify({
         event: 'ADMIN_AUDIT',
         action,
         actorId,
         targetId,
-        details: redactSensitivePayload(details),
+        details: redacted,
         timestamp: new Date().toISOString(),
       }),
     );
+    void this.audit?.recordBestEffort({
+      actorId,
+      actorRole: actorRole || (actorId ? 'STAFF' : 'SYSTEM'),
+      action,
+      entityType: 'SHIPMENT',
+      entityId: targetId,
+      newValues: redacted,
+    });
   }
 
   private serializeEvent(ev: ShipmentTrackingEvent): ShipmentTrackingEventResponse {
@@ -416,6 +427,7 @@ export class ShippingService implements OnModuleInit {
   async createShipment(
     actorId: string,
     input: CreateShipmentInput,
+    actorRole?: string,
   ): Promise<ShipmentResponse> {
     const order = await this.orders.getOrderForShipment(input.order_id);
 
@@ -574,13 +586,19 @@ export class ShippingService implements OnModuleInit {
         return shipment;
       });
 
-      this.recordAdminAudit('SHIPMENT_CREATED', actorId, created.id, {
-        order_id: order.id,
-        order_code: order.orderCode,
-        tracking_code: created.trackingCode,
-        weight_grams: weightGrams,
-        actual_carrier_fee: Number(carrierRes.actualCarrierFee),
-      });
+      this.recordAdminAudit(
+        'SHIPMENT_CREATED',
+        actorId,
+        created.id,
+        {
+          order_id: order.id,
+          order_code: order.orderCode,
+          tracking_code: created.trackingCode,
+          weight_grams: weightGrams,
+          actual_carrier_fee: Number(carrierRes.actualCarrierFee),
+        },
+        actorRole,
+      );
 
       return this.serializeShipment({
         ...created,
@@ -605,6 +623,7 @@ export class ShippingService implements OnModuleInit {
     actorId: string,
     shipmentId: string,
     reason?: string,
+    actorRole?: string,
   ): Promise<ShipmentResponse> {
     const shipment = await this.prisma.shipment.findUnique({
       where: { id: shipmentId },
@@ -677,10 +696,16 @@ export class ShippingService implements OnModuleInit {
       return next;
     });
 
-    this.recordAdminAudit('SHIPMENT_CANCELLED', actorId, shipment.id, {
-      tracking_code: shipment.trackingCode,
-      reason: reason ?? null,
-    });
+    this.recordAdminAudit(
+      'SHIPMENT_CANCELLED',
+      actorId,
+      shipment.id,
+      {
+        tracking_code: shipment.trackingCode,
+        reason: reason ?? null,
+      },
+      actorRole,
+    );
 
     return this.serializeShipment(updated);
   }
@@ -821,6 +846,7 @@ export class ShippingService implements OnModuleInit {
     shipmentId: string,
     actorId: string | null,
     note?: string,
+    actorRole?: string,
   ): Promise<{ shipment: ShipmentResponse; outcome: string; carrier_status: string }> {
     const shipment = await this.prisma.shipment.findUnique({
       where: { id: shipmentId },
@@ -851,12 +877,18 @@ export class ShippingService implements OnModuleInit {
     });
 
     if (actorId) {
-      this.recordAdminAudit('SHIPMENT_SYNCED_GHN', actorId, shipment.id, {
-        tracking_code: shipment.trackingCode,
-        carrier_status: detail.carrierStatus,
-        outcome: result.outcome,
-        note: note ?? null,
-      });
+      this.recordAdminAudit(
+        'SHIPMENT_SYNCED_GHN',
+        actorId,
+        shipment.id,
+        {
+          tracking_code: shipment.trackingCode,
+          carrier_status: detail.carrierStatus,
+          outcome: result.outcome,
+          note: note ?? null,
+        },
+        actorRole,
+      );
     }
 
     return {
@@ -874,6 +906,7 @@ export class ShippingService implements OnModuleInit {
     actorId: string,
     shipmentId?: string,
     note?: string,
+    actorRole?: string,
   ): Promise<{ shipment: ShipmentResponse; outcome: string; carrier_status: string }> {
     const target = shipmentId
       ? await this.prisma.shipment.findFirst({
@@ -892,7 +925,7 @@ export class ShippingService implements OnModuleInit {
       );
     }
 
-    return this.syncShipmentWithGhn(target.id, actorId, note);
+    return this.syncShipmentWithGhn(target.id, actorId, note, actorRole);
   }
 
   /**
@@ -902,6 +935,7 @@ export class ShippingService implements OnModuleInit {
     shipmentId: string,
     actorId: string,
     input: RestockReturnedInput,
+    actorRole?: string,
   ): Promise<{
     shipment: ShipmentResponse;
     total_restocked_qty: number;
@@ -983,13 +1017,19 @@ export class ShippingService implements OnModuleInit {
         };
       });
 
-    this.recordAdminAudit('SHIPMENT_RETURNED_RESTOCKED', actorId, shipment.id, {
-      order_id: order.id,
-      tracking_code: shipment.trackingCode,
-      total_restocked_qty: totalRestocked,
-      total_damaged_qty: totalDamaged,
-      note: input.note ?? null,
-    });
+    this.recordAdminAudit(
+      'SHIPMENT_RETURNED_RESTOCKED',
+      actorId,
+      shipment.id,
+      {
+        order_id: order.id,
+        tracking_code: shipment.trackingCode,
+        total_restocked_qty: totalRestocked,
+        total_damaged_qty: totalDamaged,
+        note: input.note ?? null,
+      },
+      actorRole,
+    );
 
     return {
       shipment: this.serializeShipment(updatedShipment),
@@ -1081,6 +1121,7 @@ export class ShippingService implements OnModuleInit {
     actorId: string,
     simSecretHeader: string | undefined,
     input: SimulateGhnWebhookInput,
+    actorRole?: string,
   ) {
     if (!isWebhookSimulationEnabled()) {
       throw new BusinessException(
@@ -1114,10 +1155,16 @@ export class ShippingService implements OnModuleInit {
       actorId,
     });
 
-    this.recordAdminAudit('GHN_WEBHOOK_SIMULATED', actorId, input.tracking_code, {
-      status: input.status,
-      outcome: res.outcome,
-    });
+    this.recordAdminAudit(
+      'GHN_WEBHOOK_SIMULATED',
+      actorId,
+      input.tracking_code,
+      {
+        status: input.status,
+        outcome: res.outcome,
+      },
+      actorRole,
+    );
 
     return res;
   }

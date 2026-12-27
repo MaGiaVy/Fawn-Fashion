@@ -2,7 +2,9 @@ import {
   Body,
   Controller,
   Get,
+  Optional,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -17,7 +19,9 @@ import {
   IsString,
   Length,
 } from 'class-validator';
-import { RequirePermissions } from '../auth/decorators';
+import { AuditService, resolvePrimaryRole } from '../audit/audit.service';
+import type { AuthenticatedUser } from '../auth/auth.types';
+import { CurrentUser, RequirePermissions } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/rbac.constants';
@@ -211,7 +215,10 @@ export class PublicBrandsController {
 @Controller('admin/attributes')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AdminAttributesController {
-  constructor(private readonly attributes: AttributesService) {}
+  constructor(
+    private readonly attributes: AttributesService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   @Get()
   @RequirePermissions(PERMISSIONS.CATALOG_READ)
@@ -221,37 +228,85 @@ export class AdminAttributesController {
 
   @Post()
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async create(@Body() dto: CreateAttributeDto) {
-    return okResponse(await this.attributes.createAttribute(dto));
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateAttributeDto) {
+    const created = await this.attributes.createAttribute(dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'ATTRIBUTE_CREATED',
+      entityType: 'ATTRIBUTE',
+      entityId: created.id,
+      newValues: { code: created.code, name: created.name },
+    });
+    return okResponse(created);
   }
 
   @Patch(':id')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async update(@Param('id') id: string, @Body() dto: UpdateAttributeDto) {
-    return okResponse(await this.attributes.updateAttribute(id, dto));
+  async update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateAttributeDto,
+  ) {
+    const updated = await this.attributes.updateAttribute(id, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'ATTRIBUTE_UPDATED',
+      entityType: 'ATTRIBUTE',
+      entityId: id,
+      newValues: dto as unknown as Record<string, unknown>,
+    });
+    return okResponse(updated);
   }
 
   @Post(':id/values')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async createValue(@Param('id') id: string, @Body() dto: CreateAttributeValueDto) {
-    return okResponse(await this.attributes.createAttributeValue(id, dto));
+  async createValue(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateAttributeValueDto,
+  ) {
+    const created = await this.attributes.createAttributeValue(id, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'ATTRIBUTE_VALUE_CREATED',
+      entityType: 'ATTRIBUTE_VALUE',
+      entityId: created.id,
+      newValues: { attribute_id: id, value: created.value, hex_color: created.hex_color },
+    });
+    return okResponse(created);
   }
 
   @Patch(':id/values/:valueId')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async updateValue(
-    @Param('id') id: string,
-    @Param('valueId') valueId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('valueId', ParseUUIDPipe) valueId: string,
     @Body() dto: UpdateAttributeValueDto,
   ) {
-    return okResponse(await this.attributes.updateAttributeValue(id, valueId, dto));
+    const updated = await this.attributes.updateAttributeValue(id, valueId, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'ATTRIBUTE_VALUE_UPDATED',
+      entityType: 'ATTRIBUTE_VALUE',
+      entityId: valueId,
+      newValues: dto as unknown as Record<string, unknown>,
+    });
+    return okResponse(updated);
   }
 }
 
 @Controller('admin/brands')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AdminBrandsController {
-  constructor(private readonly attributes: AttributesService) {}
+  constructor(
+    private readonly attributes: AttributesService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   @Get()
   @RequirePermissions(PERMISSIONS.CATALOG_READ)
@@ -261,21 +316,46 @@ export class AdminBrandsController {
 
   @Post()
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async create(@Body() dto: CreateBrandDto) {
-    return okResponse(await this.attributes.createBrand(dto));
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateBrandDto) {
+    const created = await this.attributes.createBrand(dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'BRAND_CREATED',
+      entityType: 'BRAND',
+      entityId: created.id,
+      newValues: { name: created.name, slug: created.slug },
+    });
+    return okResponse(created);
   }
 
   @Patch(':id')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async update(@Param('id') id: string, @Body() dto: UpdateBrandDto) {
-    return okResponse(await this.attributes.updateBrand(id, dto));
+  async update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateBrandDto,
+  ) {
+    const updated = await this.attributes.updateBrand(id, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'BRAND_UPDATED',
+      entityType: 'BRAND',
+      entityId: id,
+      newValues: dto as unknown as Record<string, unknown>,
+    });
+    return okResponse(updated);
   }
 }
 
 @Controller('admin/size-guides')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AdminSizeGuidesController {
-  constructor(private readonly attributes: AttributesService) {}
+  constructor(
+    private readonly attributes: AttributesService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   @Get()
   @RequirePermissions(PERMISSIONS.CATALOG_READ)
@@ -285,13 +365,35 @@ export class AdminSizeGuidesController {
 
   @Post()
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async create(@Body() dto: CreateSizeGuideDto) {
-    return okResponse(await this.attributes.createSizeGuide(dto));
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateSizeGuideDto) {
+    const created = await this.attributes.createSizeGuide(dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'SIZE_GUIDE_CREATED',
+      entityType: 'SIZE_GUIDE',
+      entityId: created.id,
+      newValues: { name: created.name },
+    });
+    return okResponse(created);
   }
 
   @Patch(':id')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async update(@Param('id') id: string, @Body() dto: UpdateSizeGuideDto) {
-    return okResponse(await this.attributes.updateSizeGuide(id, dto));
+  async update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateSizeGuideDto,
+  ) {
+    const updated = await this.attributes.updateSizeGuide(id, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'SIZE_GUIDE_UPDATED',
+      entityType: 'SIZE_GUIDE',
+      entityId: id,
+      newValues: dto as unknown as Record<string, unknown>,
+    });
+    return okResponse(updated);
   }
 }

@@ -26,6 +26,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import { resolvePrimaryRole } from '../audit/audit.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -210,7 +211,11 @@ export class AdminShipmentsController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateShipmentDto,
   ) {
-    const data = await this.shipping.createShipment(user.id, dto);
+    const data = await this.shipping.createShipment(
+      user.id,
+      dto,
+      resolvePrimaryRole(user.roles),
+    );
     return okResponse(data);
   }
 
@@ -226,6 +231,7 @@ export class AdminShipmentsController {
       user.id,
       shipmentId,
       dto.reason,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }
@@ -254,6 +260,7 @@ export class AdminShipmentsController {
       shipmentId,
       user.id,
       dto.note,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }
@@ -271,6 +278,7 @@ export class AdminShipmentsController {
       user.id,
       dto.shipment_id,
       dto.note,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }
@@ -287,6 +295,7 @@ export class AdminShipmentsController {
       shipmentId,
       user.id,
       dto,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }
@@ -303,6 +312,7 @@ export class AdminShipmentsController {
       user.id,
       simSecret,
       dto,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }

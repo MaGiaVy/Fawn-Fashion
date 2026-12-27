@@ -22,6 +22,7 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import { resolvePrimaryRole } from '../audit/audit.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -125,6 +126,7 @@ export class AdminReviewsController {
       id,
       dto.status,
       dto.moderation_reason,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(updated);
   }
@@ -140,6 +142,7 @@ export class AdminReviewsController {
       user.id,
       id,
       dto.reply_content,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(updated);
   }
@@ -155,6 +158,7 @@ export class AdminReviewsController {
       user.id,
       id,
       dto.moderation_reason,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(updated);
   }

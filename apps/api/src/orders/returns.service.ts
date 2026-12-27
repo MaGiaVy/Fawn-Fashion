@@ -26,6 +26,7 @@ import {
   RETURN_REJECTED_JOB_TYPE,
 } from '../notifications/notifications.types';
 import { PaymentsService } from '../payments/payments.service';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   STORAGE_PROVIDER,
@@ -81,6 +82,7 @@ export class ReturnsService {
     @Optional()
     @Inject(JOB_QUEUE)
     private readonly jobQueue?: JobQueue,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   private serializeReturn(row: ReturnRequestWithRelations): ReturnRequestResponse {
@@ -780,6 +782,7 @@ export class ReturnsService {
   async approveByAdmin(
     actorId: string,
     returnRequestId: string,
+    actorRole = 'STAFF',
   ): Promise<ReturnRequestResponse> {
     const result = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.returnRequest.findUnique({
@@ -849,6 +852,16 @@ export class ReturnsService {
       })
       .catch(() => undefined);
 
+    await this.audit?.recordBestEffort({
+      actorId,
+      actorRole,
+      action: 'RETURN_APPROVED',
+      entityType: 'RETURN_REQUEST',
+      entityId: result.id,
+      oldValues: { status: 'REQUESTED' },
+      newValues: { status: result.status, return_code: result.return_code },
+    });
+
     return result;
   }
 
@@ -857,6 +870,7 @@ export class ReturnsService {
     actorId: string,
     returnRequestId: string,
     rawReason: string,
+    actorRole = 'STAFF',
   ): Promise<ReturnRequestResponse> {
     const rejectionReason = sanitizePlainText(rawReason);
     if (!rejectionReason || rejectionReason.length < 10) {
@@ -935,6 +949,19 @@ export class ReturnsService {
       })
       .catch(() => undefined);
 
+    await this.audit?.recordBestEffort({
+      actorId,
+      actorRole,
+      action: 'RETURN_REJECTED',
+      entityType: 'RETURN_REQUEST',
+      entityId: result.id,
+      newValues: {
+        status: result.status,
+        return_code: result.return_code,
+        rejection_reason: rejectionReason,
+      },
+    });
+
     return result;
   }
 
@@ -951,6 +978,7 @@ export class ReturnsService {
     actorId: string,
     returnRequestId: string,
     input: { items: ReceiveInspectItemInput[]; note?: string },
+    actorRole = 'STAFF',
   ): Promise<ReturnRequestResponse> {
     if (!input.items || input.items.length === 0) {
       throw new BusinessException(
@@ -960,7 +988,8 @@ export class ReturnsService {
       );
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const { serialized, previousStatus, returnCode, restockedItems } =
+      await this.prisma.$transaction(async (tx) => {
       const existing = await tx.returnRequest.findUnique({
         where: { id: returnRequestId },
         include: {
@@ -1146,7 +1175,27 @@ export class ReturnsService {
         },
       });
 
-      return this.serializeReturn(updated!);
+      return {
+        serialized: this.serializeReturn(updated!),
+        previousStatus: existing.status,
+        returnCode: existing.returnCode,
+        restockedItems: restockItems.length,
+      };
     });
+
+    await this.audit?.recordBestEffort({
+      actorId,
+      actorRole,
+      action: 'RETURN_RECEIVED_INSPECTED',
+      entityType: 'RETURN_REQUEST',
+      entityId: serialized.id,
+      oldValues: { status: previousStatus },
+      newValues: {
+        status: serialized.status,
+        return_code: returnCode,
+        restocked_items: restockedItems,
+      },
+    });
+    return serialized;
   }
 }

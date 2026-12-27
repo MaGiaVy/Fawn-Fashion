@@ -3,7 +3,9 @@ import {
   Controller,
   Delete,
   Get,
+  Optional,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -21,7 +23,9 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { RequirePermissions } from '../auth/decorators';
+import { AuditService, resolvePrimaryRole } from '../audit/audit.service';
+import type { AuthenticatedUser } from '../auth/auth.types';
+import { CurrentUser, RequirePermissions } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/rbac.constants';
@@ -130,7 +134,10 @@ export class PublicCategoriesController {
 @Controller('admin/categories')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class AdminCategoriesController {
-  constructor(private readonly categories: CategoriesService) {}
+  constructor(
+    private readonly categories: CategoriesService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   @Get()
   @RequirePermissions(PERMISSIONS.CATALOG_READ)
@@ -140,26 +147,81 @@ export class AdminCategoriesController {
 
   @Post()
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async create(@Body() dto: CreateCategoryDto) {
-    return okResponse(await this.categories.create(dto));
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateCategoryDto) {
+    const created = await this.categories.create(dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'CATEGORY_CREATED',
+      entityType: 'CATEGORY',
+      entityId: created.id,
+      newValues: { name: created.name, slug: created.slug, parent_id: created.parent_id },
+    });
+    return okResponse(created);
   }
 
   @Patch('reorder')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async reorder(@Body() dto: ReorderCategoriesDto) {
+  async reorder(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ReorderCategoriesDto,
+  ) {
     await this.categories.reorder(dto.items);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'CATEGORY_REORDERED',
+      entityType: 'CATEGORY',
+      entityId: 'BULK',
+      newValues: { count: dto.items.length },
+    });
     return okResponse({ reordered: dto.items.length });
   }
 
   @Patch(':id')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async update(@Param('id') id: string, @Body() dto: UpdateCategoryDto) {
-    return okResponse(await this.categories.update(id, dto));
+  async update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateCategoryDto,
+  ) {
+    const before = await this.categories.findById(id);
+    const updated = await this.categories.update(id, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'CATEGORY_UPDATED',
+      entityType: 'CATEGORY',
+      entityId: id,
+      oldValues: before
+        ? { name: before.name, slug: before.slug, is_active: before.isActive }
+        : null,
+      newValues: {
+        name: updated.name,
+        slug: updated.slug,
+        is_active: updated.is_active,
+        parent_id: updated.parent_id,
+        sort_order: updated.sort_order,
+      },
+    });
+    return okResponse(updated);
   }
 
   @Delete(':id')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async remove(@Param('id') id: string) {
-    return okResponse(await this.categories.remove(id));
+  async remove(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const removed = await this.categories.remove(id);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'CATEGORY_DELETED',
+      entityType: 'CATEGORY',
+      entityId: id,
+      newValues: { deleted: true },
+    });
+    return okResponse(removed);
   }
 }

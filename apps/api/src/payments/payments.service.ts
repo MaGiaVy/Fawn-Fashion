@@ -36,6 +36,7 @@ import {
   isValidUuid,
   sanitizePlainText,
 } from '../orders/orders.types';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   COD_GATEWAY_ADAPTER,
@@ -136,6 +137,7 @@ export class PaymentsService implements OnModuleInit {
     @Inject(ZALOPAY_GATEWAY_ADAPTER)
     private readonly zaloPayAdapter: PaymentGatewayAdapter,
     @Optional() @Inject(JOB_QUEUE) private readonly jobQueue?: JobQueue,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   private recordAdminAudit(
@@ -143,18 +145,27 @@ export class PaymentsService implements OnModuleInit {
     actorId: string | null,
     targetId: string,
     details: Record<string, unknown>,
+    actorRole?: string,
   ): void {
-    // shortcut: persist audit_logs in #13, when AuditLogsModule & audit_logs table are added
+    const redacted = redactSensitivePayload(details) as Record<string, unknown>;
     this.logger.log(
       JSON.stringify({
         event: 'ADMIN_AUDIT',
         action,
         actorId,
         targetId,
-        details: redactSensitivePayload(details),
+        details: redacted,
         timestamp: new Date().toISOString(),
       }),
     );
+    void this.audit?.recordBestEffort({
+      actorId,
+      actorRole: actorRole || (actorId ? 'STAFF' : 'SYSTEM'),
+      action,
+      entityType: 'PAYMENT',
+      entityId: targetId,
+      newValues: redacted,
+    });
   }
 
   /** Table-ownership public API for OrdersService to create 1-1 Payment row inside checkout tx. */
@@ -1453,6 +1464,7 @@ export class PaymentsService implements OnModuleInit {
     paymentId: string,
     actorId: string | null,
     note?: string,
+    actorRole?: string,
   ): Promise<ReconcilePaymentResult> {
     const payment = await this.prisma.payment.findUnique({
       where: { id: paymentId },
@@ -1583,12 +1595,18 @@ export class PaymentsService implements OnModuleInit {
     }
 
     if (actorId) {
-      this.recordAdminAudit('PAYMENT_RECONCILE_ZALOPAY', actorId, payment.id, {
-        order_code: payment.order.orderCode,
-        gateway_status: gatewayStatus,
-        outcome,
-        note: sanitizePlainText(note),
-      });
+      this.recordAdminAudit(
+        'PAYMENT_RECONCILE_ZALOPAY',
+        actorId,
+        payment.id,
+        {
+          order_code: payment.order.orderCode,
+          gateway_status: gatewayStatus,
+          outcome,
+          note: sanitizePlainText(note),
+        },
+        actorRole,
+      );
     }
 
     const reloaded = await this.prisma.payment.findUniqueOrThrow({
@@ -1644,6 +1662,7 @@ export class PaymentsService implements OnModuleInit {
     paymentId: string,
     actorId: string,
     note?: string,
+    actorRole?: string,
   ): Promise<AdminPaymentResponse> {
     return this.prisma.$transaction(async (tx) => {
       const payment = await tx.payment.findUnique({
@@ -1709,11 +1728,17 @@ export class PaymentsService implements OnModuleInit {
         ],
       });
 
-      this.recordAdminAudit('PAYMENT_CONFIRM_COD', actorId, payment.id, {
-        order_code: payment.order.orderCode,
-        amount: Number(payment.amount),
-        note: sanitizePlainText(note),
-      });
+      this.recordAdminAudit(
+        'PAYMENT_CONFIRM_COD',
+        actorId,
+        payment.id,
+        {
+          order_code: payment.order.orderCode,
+          amount: Number(payment.amount),
+          note: sanitizePlainText(note),
+        },
+        actorRole,
+      );
 
       const reloaded = await tx.payment.findUniqueOrThrow({
         where: { id: payment.id },
@@ -1734,6 +1759,7 @@ export class PaymentsService implements OnModuleInit {
       batch_note?: string;
     },
     actorId: string,
+    actorRole?: string,
   ): Promise<{ updated_count: number }> {
     const uniqueIds = Array.from(new Set(input.payment_ids));
     const result = await this.prisma.payment.updateMany({
@@ -1745,11 +1771,17 @@ export class PaymentsService implements OnModuleInit {
         reconciledAt: new Date(),
       },
     });
-    this.recordAdminAudit('PAYMENT_BATCH_RECONCILE', actorId, uniqueIds.join(','), {
-      updated_count: result.count,
-      reconciliation_status: input.reconciliation_status,
-      batch_note: sanitizePlainText(input.batch_note),
-    });
+    this.recordAdminAudit(
+      'PAYMENT_BATCH_RECONCILE',
+      actorId,
+      uniqueIds.join(','),
+      {
+        updated_count: result.count,
+        reconciliation_status: input.reconciliation_status,
+        batch_note: sanitizePlainText(input.batch_note),
+      },
+      actorRole,
+    );
     return { updated_count: result.count };
   }
 
@@ -1804,6 +1836,7 @@ export class PaymentsService implements OnModuleInit {
     actorId: string,
     rawIdempotencyKey: string | undefined,
     input: CreateRefundInput,
+    actorRole?: string,
   ): Promise<{ data: RefundResponse; replayed: boolean; statusCode: number }> {
     if (!isValidUuid(rawIdempotencyKey)) {
       throw new BusinessException(
@@ -2048,12 +2081,18 @@ export class PaymentsService implements OnModuleInit {
         return refund;
       });
 
-      this.recordAdminAudit('PAYMENT_CREATE_REFUND', actorId, finalizedRefund.id, {
-        payment_id: reserved.paymentId,
-        channel: input.channel,
-        refund_amount: Number(refundAmount),
-        status: finalizedRefund.status,
-      });
+      this.recordAdminAudit(
+        'PAYMENT_CREATE_REFUND',
+        actorId,
+        finalizedRefund.id,
+        {
+          payment_id: reserved.paymentId,
+          channel: input.channel,
+          refund_amount: Number(refundAmount),
+          status: finalizedRefund.status,
+        },
+        actorRole,
+      );
 
       if (
         finalizedRefund.status === 'SUCCEEDED' &&
@@ -2109,6 +2148,7 @@ export class PaymentsService implements OnModuleInit {
     actorId: string,
     simSecretHeader: string | undefined,
     input: SimulateZaloPayWebhookInput,
+    actorRole?: string,
   ) {
     if (isProductionEnvironment() || !isWebhookSimulationEnabled()) {
       throw new BusinessException(
@@ -2146,11 +2186,17 @@ export class PaymentsService implements OnModuleInit {
       'WEBHOOK_SIMULATION',
     );
 
-    this.recordAdminAudit('WEBHOOK_ZALOPAY_SIMULATE', actorId, input.app_trans_id, {
-      zp_trans_id: zpTransId,
-      amount: input.amount,
-      outcome: result.outcome,
-    });
+    this.recordAdminAudit(
+      'WEBHOOK_ZALOPAY_SIMULATE',
+      actorId,
+      input.app_trans_id,
+      {
+        zp_trans_id: zpTransId,
+        amount: input.amount,
+        outcome: result.outcome,
+      },
+      actorRole,
+    );
 
     return {
       simulated_by: actorId,

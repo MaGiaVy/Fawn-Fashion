@@ -9,6 +9,7 @@ import {
 import { uuidv7 } from '../common/uuidv7';
 import { JOB_QUEUE, type JobQueue } from '../job-queue/job-queue.interface';
 import { sanitizePlainText } from '../orders/orders.types';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   STORAGE_PROVIDER,
@@ -98,6 +99,7 @@ export class ReviewsService {
     private readonly productsService: ProductsService,
     @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider,
     @Optional() @Inject(JOB_QUEUE) private readonly jobQueue?: JobQueue,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   private async syncProductRatingInTx(
@@ -675,6 +677,7 @@ export class ReviewsService {
     reviewId: string,
     status: 'VISIBLE' | 'HIDDEN',
     moderationReason?: string,
+    actorRole = 'STAFF',
   ): Promise<ReviewResponse> {
     const existing = await this.prisma.review.findFirst({
       where: { id: reviewId, deletedAt: null },
@@ -717,6 +720,22 @@ export class ReviewsService {
       return row;
     });
 
+    await this.audit?.recordBestEffort({
+      actorId,
+      actorRole,
+      action: status === 'HIDDEN' ? 'REVIEW_HIDDEN' : 'REVIEW_RESTORED',
+      entityType: 'REVIEW',
+      entityId: existing.id,
+      oldValues: {
+        status: existing.status,
+        moderation_reason: existing.moderationReason,
+      },
+      newValues: {
+        status: updated.status,
+        moderation_reason: updated.moderationReason,
+      },
+    });
+
     return this.serializeReview(updated, { includeAdminFields: true });
   }
 
@@ -724,6 +743,7 @@ export class ReviewsService {
     actorId: string,
     reviewId: string,
     replyContent: string,
+    actorRole = 'STAFF',
   ): Promise<ReviewResponse> {
     const existing = await this.prisma.review.findFirst({
       where: { id: reviewId, deletedAt: null },
@@ -777,6 +797,16 @@ export class ReviewsService {
       })
       .catch(() => undefined);
 
+    await this.audit?.recordBestEffort({
+      actorId,
+      actorRole,
+      action: 'REVIEW_SHOP_REPLIED',
+      entityType: 'REVIEW',
+      entityId: existing.id,
+      oldValues: { shop_reply: existing.shopReply },
+      newValues: { shop_reply: cleaned },
+    });
+
     return this.serializeReview(updated, { includeAdminFields: true });
   }
 
@@ -784,6 +814,7 @@ export class ReviewsService {
     actorId: string,
     reviewId: string,
     moderationReason: string,
+    actorRole = 'STAFF',
   ): Promise<ReviewResponse> {
     const existing = await this.prisma.review.findFirst({
       where: { id: reviewId, deletedAt: null },
@@ -824,6 +855,16 @@ export class ReviewsService {
 
       await this.syncProductRatingInTx(existing.productId, tx);
       return row;
+    });
+
+    await this.audit?.recordBestEffort({
+      actorId,
+      actorRole,
+      action: 'REVIEW_DELETED',
+      entityType: 'REVIEW',
+      entityId: existing.id,
+      oldValues: { status: existing.status },
+      newValues: { status: 'DELETED', moderation_reason: cleanedReason },
     });
 
     return this.serializeReview(updated, { includeAdminFields: true });

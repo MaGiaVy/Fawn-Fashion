@@ -17,6 +17,7 @@ import type {
   ShipmentStatus,
 } from '@prisma/client';
 import { IsString, MaxLength, MinLength } from 'class-validator';
+import { resolvePrimaryRole } from '../audit/audit.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -134,7 +135,11 @@ export class AdminOrdersController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    const data = await this.orders.confirmOrderByAdmin(user.id, id);
+    const data = await this.orders.confirmOrderByAdmin(
+      user.id,
+      id,
+      resolvePrimaryRole(user.roles),
+    );
     return okResponse(data);
   }
 
@@ -145,7 +150,11 @@ export class AdminOrdersController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    const data = await this.orders.packOrderByAdmin(user.id, id);
+    const data = await this.orders.packOrderByAdmin(
+      user.id,
+      id,
+      resolvePrimaryRole(user.roles),
+    );
     return okResponse(data);
   }
 
@@ -157,7 +166,12 @@ export class AdminOrdersController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: AdminCancelOrderDto,
   ) {
-    const data = await this.orders.cancelOrderByAdmin(user.id, id, dto.reason);
+    const data = await this.orders.cancelOrderByAdmin(
+      user.id,
+      id,
+      dto.reason,
+      resolvePrimaryRole(user.roles),
+    );
     return okResponse(data);
   }
 }

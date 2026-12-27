@@ -24,6 +24,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { resolvePrimaryRole } from '../audit/audit.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { CurrentUser, RequirePermissions } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -126,7 +127,11 @@ export class AdminReturnsController {
     @CurrentUser() user: AuthenticatedUser,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    const data = await this.returns.approveByAdmin(user.id, id);
+    const data = await this.returns.approveByAdmin(
+      user.id,
+      id,
+      resolvePrimaryRole(user.roles),
+    );
     return okResponse(data);
   }
 
@@ -142,6 +147,7 @@ export class AdminReturnsController {
       user.id,
       id,
       dto.rejection_reason,
+      resolvePrimaryRole(user.roles),
     );
     return okResponse(data);
   }
@@ -154,7 +160,12 @@ export class AdminReturnsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ReceiveInspectReturnDto,
   ) {
-    const data = await this.returns.receiveAndInspectByAdmin(user.id, id, dto);
+    const data = await this.returns.receiveAndInspectByAdmin(
+      user.id,
+      id,
+      dto,
+      resolvePrimaryRole(user.roles),
+    );
     return okResponse(data);
   }
 }

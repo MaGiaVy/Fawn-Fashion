@@ -93,6 +93,7 @@ model User {
   notifications         Notification[]
   notificationLogs      NotificationDeliveryLog[]
   notificationPref      NotificationPreference?
+  auditLogs             AuditLog[]
 
   @@index([status, createdAt(sort: Desc)], map: "idx_users_status_created")
   @@map("users")
@@ -1276,4 +1277,32 @@ model NotificationPreference {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("notification_preferences")
+}
+
+// ============================================================================
+// GROUP 10.2: IMMUTABLE AUDIT LOGS (audit_logs) — Issue #13
+// Spec: docs/database_spec.md (§10.2), docs/srs/01-customer-and-rbac.md (FR-12-08)
+// ============================================================================
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  actorId    String?  @map("actor_id") @db.Uuid
+  actorRole  String   @map("actor_role") @db.VarChar(50)
+  action     String   @db.VarChar(80)
+  entityType String   @map("entity_type") @db.VarChar(50)
+  entityId   String   @map("entity_id") @db.VarChar(64)
+  oldValues  Json?    @map("old_values") @db.JsonB
+  newValues  Json?    @map("new_values") @db.JsonB
+  requestId  String?  @map("request_id") @db.VarChar(64)
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  userAgent  String?  @map("user_agent") @db.VarChar(500)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, createdAt(sort: Desc)], map: "idx_audit_logs_entity")
+  @@index([actorId, createdAt(sort: Desc)], map: "idx_audit_logs_actor_created")
+  @@index([createdAt(sort: Desc)], map: "idx_audit_logs_created")
+  @@index([action, createdAt(sort: Desc)], map: "idx_audit_logs_action_created")
+  @@map("audit_logs")
 }

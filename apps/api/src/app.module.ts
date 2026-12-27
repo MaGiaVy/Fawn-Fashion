@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { AuditModule } from './audit/audit.module';
 import { AuthModule } from './auth/auth.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { EmailModule } from './email/email.module';
@@ -27,6 +28,7 @@ import { NotificationsModule } from './notifications/notifications.module';
       },
     ]),
     PrismaModule,
+    AuditModule,
     AuthModule,
     HealthModule,
     JobQueueModule,

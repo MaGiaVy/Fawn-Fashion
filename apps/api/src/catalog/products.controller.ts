@@ -4,7 +4,9 @@ import {
   Delete,
   Get,
   Inject,
+  Optional,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -24,7 +26,9 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
-import { RequirePermissions } from '../auth/decorators';
+import { AuditService, resolvePrimaryRole } from '../audit/audit.service';
+import type { AuthenticatedUser } from '../auth/auth.types';
+import { CurrentUser, RequirePermissions } from '../auth/decorators';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/permissions.guard';
 import { PERMISSIONS } from '../auth/rbac.constants';
@@ -316,6 +320,7 @@ export class AdminProductsController {
   constructor(
     private readonly products: ProductsService,
     @Inject(STORAGE_PROVIDER) private readonly storage: StorageProvider,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   @Get()
@@ -339,53 +344,167 @@ export class AdminProductsController {
 
   @Get(':id')
   @RequirePermissions(PERMISSIONS.CATALOG_READ)
-  async detail(@Param('id') id: string) {
+  async detail(@Param('id', ParseUUIDPipe) id: string) {
     return okResponse(await this.products.getAdminById(id));
   }
 
   @Post()
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async create(@Body() dto: CreateProductDto) {
-    return okResponse(await this.products.create(dto));
+  async create(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateProductDto) {
+    const created = await this.products.create(dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'PRODUCT_CREATED',
+      entityType: 'PRODUCT',
+      entityId: created.id,
+      newValues: {
+        name: dto.name,
+        style_code: created.style_code,
+        base_price: dto.base_price,
+        status: created.status,
+      },
+    });
+    return okResponse(created);
   }
 
   @Patch(':id')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async update(@Param('id') id: string, @Body() dto: UpdateProductDto) {
-    return okResponse(await this.products.update(id, dto));
+  async update(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateProductDto,
+  ) {
+    const before = await this.products.getAdminById(id);
+    const updated = await this.products.update(id, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action:
+        dto.base_price !== undefined && dto.base_price !== before.base_price
+          ? 'PRODUCT_PRICE_UPDATED'
+          : 'PRODUCT_UPDATED',
+      entityType: 'PRODUCT',
+      entityId: id,
+      oldValues: {
+        name: before.name,
+        base_price: before.base_price,
+        base_compare_at_price: before.base_compare_at_price,
+        category_id: before.category_id,
+      },
+      newValues: {
+        name: updated.name,
+        base_price: updated.base_price,
+        base_compare_at_price: updated.base_compare_at_price,
+        category_id: updated.category_id,
+      },
+    });
+    return okResponse(updated);
   }
 
   @Patch(':id/status')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async changeStatus(@Param('id') id: string, @Body() dto: ChangeProductStatusDto) {
-    return okResponse(await this.products.changeStatus(id, dto.status));
+  async changeStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ChangeProductStatusDto,
+  ) {
+    const before = await this.products.getAdminById(id);
+    const updated = await this.products.changeStatus(id, dto.status);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'PRODUCT_STATUS_CHANGED',
+      entityType: 'PRODUCT',
+      entityId: id,
+      oldValues: { status: before.status },
+      newValues: { status: updated.status },
+    });
+    return okResponse(updated);
   }
 
   @Delete(':id')
   @RequirePermissions(PERMISSIONS.CATALOG_HARD_DELETE)
-  async remove(@Param('id') id: string) {
-    return okResponse(await this.products.softDeleteProduct(id));
+  async remove(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const result = await this.products.softDeleteProduct(id);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'PRODUCT_DELETED',
+      entityType: 'PRODUCT',
+      entityId: id,
+      newValues: { deleted: true },
+    });
+    return okResponse(result);
   }
 
   @Post(':id/variants')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async addVariant(@Param('id') id: string, @Body() dto: VariantInputDto) {
-    return okResponse(await this.products.addVariant(id, dto));
+  async addVariant(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: VariantInputDto,
+  ) {
+    const created = await this.products.addVariant(id, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'VARIANT_CREATED',
+      entityType: 'PRODUCT_VARIANT',
+      entityId: created.id,
+      newValues: { product_id: id, sku: created.sku, price_override: created.price_override },
+    });
+    return okResponse(created);
   }
 
   @Patch(':id/variants/:variantId')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
   async updateVariant(
-    @Param('id') id: string,
-    @Param('variantId') variantId: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('variantId', ParseUUIDPipe) variantId: string,
     @Body() dto: UpdateVariantDto,
   ) {
-    return okResponse(await this.products.updateVariant(id, variantId, dto));
+    const beforeProduct = await this.products.getAdminById(id);
+    const beforeVariant = beforeProduct.variants.find((v) => v.id === variantId);
+    const updated = await this.products.updateVariant(id, variantId, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'VARIANT_UPDATED',
+      entityType: 'PRODUCT_VARIANT',
+      entityId: variantId,
+      oldValues: beforeVariant
+        ? {
+            sku: beforeVariant.sku,
+            price_override: beforeVariant.price_override,
+            compare_at_price_override: beforeVariant.compare_at_price_override,
+            weight_grams: beforeVariant.weight_grams,
+            is_default: beforeVariant.is_default,
+            is_active: beforeVariant.is_active,
+          }
+        : null,
+      newValues: {
+        sku: updated.sku,
+        price_override: updated.price_override,
+        compare_at_price_override: updated.compare_at_price_override,
+        weight_grams: updated.weight_grams,
+        is_default: updated.is_default,
+        is_active: updated.is_active,
+      },
+    });
+    return okResponse(updated);
   }
 
   @Post(':id/media/upload-signature')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async createMediaSignature(@Param('id') id: string, @Body() dto: MediaSignatureDto) {
+  async createMediaSignature(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: MediaSignatureDto,
+  ) {
     const signed = this.storage.createUploadSignature({
       folder: 'products',
       mimeType: dto.mime_type,
@@ -397,13 +516,39 @@ export class AdminProductsController {
 
   @Post(':id/media')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async attachMedia(@Param('id') id: string, @Body() dto: AttachMediaDto) {
-    return okResponse(await this.products.attachImage(id, dto));
+  async attachMedia(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AttachMediaDto,
+  ) {
+    const created = await this.products.attachImage(id, dto);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'PRODUCT_MEDIA_ATTACHED',
+      entityType: 'PRODUCT',
+      entityId: id,
+      newValues: { media_id: created.id, object_key: dto.object_key, is_primary: dto.is_primary },
+    });
+    return okResponse(created);
   }
 
   @Delete(':id/media/:mediaId')
   @RequirePermissions(PERMISSIONS.CATALOG_MANAGE)
-  async deleteMedia(@Param('id') id: string, @Param('mediaId') mediaId: string) {
-    return okResponse(await this.products.deleteImage(id, mediaId));
+  async deleteMedia(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('mediaId', ParseUUIDPipe) mediaId: string,
+  ) {
+    const result = await this.products.deleteImage(id, mediaId);
+    await this.audit?.recordBestEffort({
+      actorId: user.id,
+      actorRole: resolvePrimaryRole(user.roles),
+      action: 'PRODUCT_MEDIA_DELETED',
+      entityType: 'PRODUCT',
+      entityId: id,
+      oldValues: { media_id: mediaId },
+    });
+    return okResponse(result);
   }
 }
