@@ -237,6 +237,9 @@ function createOrderTestHarness() {
             return next;
           },
         ),
+        findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+          return stagedOrders.get(where.id) ?? null;
+        }),
         updateMany: jest.fn(
           async ({
             where,

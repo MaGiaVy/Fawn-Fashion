@@ -87,6 +87,12 @@ model User {
   returnRequests        ReturnRequest[]        @relation("ReturnCustomer")
   reviewedReturns       ReturnRequest[]        @relation("ReturnReviewer")
   receivedReturns       ReturnRequest[]        @relation("ReturnReceiver")
+  reviews               Review[]               @relation("ReviewAuthor")
+  moderatedReviews      Review[]               @relation("ReviewModerator")
+  repliedReviews        Review[]               @relation("ReviewReplier")
+  notifications         Notification[]
+  notificationLogs      NotificationDeliveryLog[]
+  notificationPref      NotificationPreference?
 
   @@index([status, createdAt(sort: Desc)], map: "idx_users_status_created")
   @@map("users")
@@ -293,6 +299,7 @@ model Product {
   images        ProductImage[]
   wishlistItems WishlistItem[]
   orderItems    OrderItem[]
+  reviews       Review[]
 
   @@index([categoryId, status, createdAt(sort: Desc)], map: "idx_products_cat_status_created")
   @@index([status, minPrice], map: "idx_products_status_min_price")
@@ -357,6 +364,7 @@ model ProductVariant {
   inventoryTransactions InventoryTransaction[]
   cartItems             CartItem[]
   orderItems            OrderItem[]
+  reviews               Review[]
 
   @@index([productId, isActive], map: "idx_product_variants_product_active")
   @@map("product_variants")
@@ -824,6 +832,7 @@ model Order {
   payment       Payment?
   shipments     Shipment[]
   returnRequest ReturnRequest?
+  reviews       Review[]
 
   @@unique([userId, idempotencyKey], map: "uq_orders_idempotency_key")
   @@index([userId, createdAt(sort: Desc)], map: "idx_orders_user_created")
@@ -1137,4 +1146,134 @@ model ReturnRequestItem {
   @@unique([returnRequestId, orderItemId], map: "uq_return_items_req_order_item")
   @@index([orderItemId], map: "idx_return_items_order_item")
   @@map("return_request_items")
+}
+
+// ============================================================================
+// GROUP 9: VERIFIED BUYER REVIEWS (reviews, review_images) — Issue #12
+// Spec: docs/database_spec.md (§9.1), docs/srs/07-review-and-notification.md
+// ============================================================================
+
+model Review {
+  id                   String    @id @db.Uuid
+  productId            String    @map("product_id") @db.Uuid
+  variantId            String    @map("variant_id") @db.Uuid
+  orderId              String    @map("order_id") @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  variantLabelSnapshot String    @map("variant_label_snapshot") @db.VarChar(150)
+  rating               Int       @db.SmallInt
+  comment              String?   @db.Text
+  isAnonymous          Boolean   @default(false) @map("is_anonymous")
+  hasImages            Boolean   @default(false) @map("has_images")
+  editCount            Int       @default(0) @map("edit_count") @db.SmallInt
+  editedAt             DateTime? @map("edited_at") @db.Timestamptz
+  status               String    @default("VISIBLE") @db.VarChar(20)
+  moderationReason     String?   @map("moderation_reason") @db.VarChar(500)
+  moderatedBy          String?   @map("moderated_by") @db.Uuid
+  moderatedAt          DateTime? @map("moderated_at") @db.Timestamptz
+  shopReply            String?   @map("shop_reply") @db.Text
+  repliedBy            String?   @map("replied_by") @db.Uuid
+  repliedAt            DateTime? @map("replied_at") @db.Timestamptz
+  analysisStatus       String    @default("PENDING_AI") @map("analysis_status") @db.VarChar(20)
+  analyzedAt           DateTime? @map("analyzed_at") @db.Timestamptz
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt            DateTime? @map("deleted_at") @db.Timestamptz
+
+  product   Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant   ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  order     Order          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  user      User           @relation("ReviewAuthor", fields: [userId], references: [id], onDelete: Restrict)
+  moderator User?          @relation("ReviewModerator", fields: [moderatedBy], references: [id], onDelete: SetNull)
+  replier   User?          @relation("ReviewReplier", fields: [repliedBy], references: [id], onDelete: SetNull)
+  images    ReviewImage[]
+
+  @@unique([orderId, variantId], map: "uq_reviews_order_variant")
+  @@index([productId, rating, createdAt(sort: Desc)], map: "idx_reviews_product_visible")
+  @@index([userId, createdAt(sort: Desc)], map: "idx_reviews_user_created")
+  @@map("reviews")
+}
+
+model ReviewImage {
+  id        String   @id @db.Uuid
+  reviewId  String   @map("review_id") @db.Uuid
+  objectKey String   @map("object_key") @db.VarChar(500)
+  imageUrl  String   @map("image_url") @db.VarChar(500)
+  sortOrder Int      @default(0) @map("sort_order") @db.SmallInt
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  review Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@index([reviewId, sortOrder(sort: Asc)], map: "idx_review_images_review_sort")
+  @@map("review_images")
+}
+
+// ============================================================================
+// GROUP 10: NOTIFICATION CENTER (notifications, notification_delivery_logs,
+//           notification_preferences) — Issue #12
+// Spec: docs/database_spec.md (§10.1), docs/srs/07-review-and-notification.md
+// ============================================================================
+
+enum NotificationDeliveryStatus {
+  QUEUED
+  PROCESSING
+  SENT
+  RETRYING
+  FAILED_PERMANENT
+  DEAD_LETTER
+
+  @@map("notification_delivery_status_enum")
+}
+
+model Notification {
+  id          String    @id @db.Uuid
+  recipientId String    @map("recipient_id") @db.Uuid
+  eventCode   String    @map("event_code") @db.VarChar(60)
+  dedupKey    String?   @map("dedup_key") @db.VarChar(200)
+  title       String    @db.VarChar(200)
+  body        String    @db.Text
+  actionUrl   String?   @map("action_url") @db.VarChar(500)
+  metadata    Json?     @db.JsonB
+  isRead      Boolean   @default(false) @map("is_read")
+  readAt      DateTime? @map("read_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  recipient User @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, isRead, createdAt(sort: Desc)], map: "idx_notifications_recipient_unread")
+  @@map("notifications")
+}
+
+model NotificationDeliveryLog {
+  id                BigInt                     @id @default(autoincrement())
+  recipientId       String?                    @map("recipient_id") @db.Uuid
+  recipientEmail    String?                    @map("recipient_email") @db.VarChar(255)
+  channel           String                     @db.VarChar(20)
+  eventCode         String                     @map("event_code") @db.VarChar(60)
+  dedupKey          String?                    @map("dedup_key") @db.VarChar(200)
+  priority          String                     @default("NORMAL") @db.VarChar(10)
+  status            NotificationDeliveryStatus @default(QUEUED)
+  attemptCount      Int                        @default(0) @map("attempt_count") @db.SmallInt
+  providerMessageId String?                    @map("provider_message_id") @db.VarChar(150)
+  errorMessage      String?                    @map("error_message") @db.Text
+  payload           Json?                      @db.JsonB
+  sentAt            DateTime?                  @map("sent_at") @db.Timestamptz
+  createdAt         DateTime                   @default(now()) @map("created_at") @db.Timestamptz
+
+  recipient User? @relation(fields: [recipientId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)], map: "idx_notif_logs_status_created")
+  @@map("notification_delivery_logs")
+}
+
+model NotificationPreference {
+  userId        String   @id @map("user_id") @db.Uuid
+  emailEnabled  Boolean  @default(true) @map("email_enabled")
+  inAppEnabled  Boolean  @default(true) @map("in_app_enabled")
+  orderUpdates  Boolean  @default(true) @map("order_updates")
+  reviewReplies Boolean  @default(true) @map("review_replies")
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
 }

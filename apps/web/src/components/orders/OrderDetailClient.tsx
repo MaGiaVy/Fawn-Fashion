@@ -33,6 +33,7 @@ import {
 } from '@/lib/orders-api';
 import { formatVnd } from '@/lib/storefront-data';
 import { OrderTrackingPanel } from '@/components/shipping/OrderTrackingPanel';
+import { OrderReviewsPanel } from './OrderReviewsPanel';
 import { CartDrawer } from '@/components/storefront/CartDrawer';
 import { EraSwitcherDock } from '@/components/storefront/EraSwitcherDock';
 import { EraTransitionOverlay } from '@/components/storefront/EraTransitionOverlay';
@@ -747,6 +748,9 @@ function OrderDetailInner({ orderCode }: { orderCode: string }) {
                   isClassic={isClassic}
                   orderCode={order.order_code}
                 />
+
+                {/* Verified Buyer Reviews Panel (Issue #12) */}
+                <OrderReviewsPanel order={order} isClassic={isClassic} />
 
                 {/* Existing Return Request Summary Card */}
                 {returnDetail && (

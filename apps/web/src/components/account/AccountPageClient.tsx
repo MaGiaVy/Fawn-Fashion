@@ -36,6 +36,8 @@ import {
 } from '@/lib/auth-api';
 import { CartDrawer } from '@/components/storefront/CartDrawer';
 import { OrderTrackingPanel } from '@/components/shipping/OrderTrackingPanel';
+import { NotificationsPanel } from '@/components/account/NotificationsPanel';
+import { fetchUnreadNotificationCount } from '@/lib/notifications-api';
 import { EraSwitcherDock } from '@/components/storefront/EraSwitcherDock';
 import { EraTransitionOverlay } from '@/components/storefront/EraTransitionOverlay';
 import {
@@ -168,6 +170,40 @@ function AccountPageInner() {
   } | null>(null);
   const [pwSaving, setPwSaving] = useState(false);
   const [confirmLogoutAll, setConfirmLogoutAll] = useState(false);
+
+  // Notifications unread badge (60s visibility-aware polling)
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadBadge, setUnreadBadge] = useState('0');
+
+  const refreshUnreadCount = useCallback(async () => {
+    try {
+      const res = await fetchUnreadNotificationCount();
+      setUnreadCount(res.unread_count);
+      setUnreadBadge(res.display_badge);
+    } catch {
+      // Ignore transient polling errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!profile) return;
+    void refreshUnreadCount();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshUnreadCount();
+      }
+    }, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshUnreadCount();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [profile, refreshUnreadCount]);
 
   const syncIndicator = useCallback((tab: AccountTab) => {
     const el = tabRefs.current[tab];
@@ -642,6 +678,19 @@ function AccountPageInner() {
             </Link>
 
             <div className="flex items-center gap-5 justify-self-end">
+              <button
+                type="button"
+                onClick={() => setActiveTab('notifications')}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap font-label text-label-md uppercase text-ink transition-colors hover:text-muted"
+                aria-label={`Thông báo (${unreadCount} chưa đọc)`}
+              >
+                <span>THÔNG BÁO</span>
+                {unreadCount > 0 && (
+                  <span className="border border-ink bg-ink px-1.5 py-0.5 font-mono text-[10px] leading-none text-on-ink">
+                    {unreadBadge}
+                  </span>
+                )}
+              </button>
               <span className="hidden whitespace-nowrap border-b border-ink pb-0.5 font-label text-label-md uppercase text-ink sm:inline">
                 TÀI KHOẢN
               </span>
@@ -937,7 +986,9 @@ function AccountPageInner() {
                       >
                         {t.id === 'wishlist'
                           ? `${t.label} (${wishlist.length})`
-                          : t.label}
+                          : t.id === 'notifications' && unreadCount > 0
+                            ? `${t.label} (${unreadBadge})`
+                            : t.label}
                       </button>
                     );
                   })}
@@ -1675,16 +1726,10 @@ function AccountPageInner() {
 
               {/* PANEL 5: THÔNG BÁO */}
               {activeTab === 'notifications' && (
-                <section className="flex flex-col gap-4 border border-ink/15 bg-bg p-6">
-                  <div className="border-b border-ink/10 pb-3">
-                    <h2 className="font-headline text-headline-md text-ink">
-                      Hộp thư thông báo
-                    </h2>
-                  </div>
-                  <p className="font-body text-body-md text-muted">
-                    Các thông báo trạng thái đơn hàng, vận đơn GHN và cập nhật ưu đãi sẽ hiển thị tại đây khi phân hệ Thông báo được kết nối.
-                  </p>
-                </section>
+                <NotificationsPanel
+                  isClassic={isClassic}
+                  onUnreadChange={() => void refreshUnreadCount()}
+                />
               )}
             </div>
           </div>

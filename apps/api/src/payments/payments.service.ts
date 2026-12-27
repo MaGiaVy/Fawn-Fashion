@@ -25,6 +25,10 @@ import {
 import { uuidv7 } from '../common/uuidv7';
 import { InventoryService } from '../inventory/inventory.service';
 import { JOB_QUEUE, type JobQueue } from '../job-queue/job-queue.interface';
+import {
+  PAYMENT_FAILED_JOB_TYPE,
+  PAYMENT_REFUNDED_JOB_TYPE,
+} from '../notifications/notifications.types';
 import { OrdersService } from '../orders/orders.service';
 import {
   hashIdempotencyPayload,
@@ -1550,6 +1554,20 @@ export class PaymentsService implements OnModuleInit {
             paymentStatus: 'FAILED',
           });
         });
+
+        await this.jobQueue
+          ?.enqueue({
+            jobType: PAYMENT_FAILED_JOB_TYPE,
+            dedupeKey: `payment.failed:${payment.id}`,
+            payload: {
+              payment_id: payment.id,
+              order_id: payment.orderId,
+              order_code: payment.order.orderCode,
+              user_id: payment.order.userId,
+              reason: 'Giao dịch thanh toán ZaloPay thất bại',
+            },
+          })
+          .catch(() => undefined);
       }
     }
 
@@ -2036,6 +2054,37 @@ export class PaymentsService implements OnModuleInit {
         refund_amount: Number(refundAmount),
         status: finalizedRefund.status,
       });
+
+      if (
+        finalizedRefund.status === 'SUCCEEDED' &&
+        this.jobQueue &&
+        typeof this.prisma.order?.findUnique === 'function'
+      ) {
+        const orderMeta = await this.prisma.order
+          .findUnique({
+            where: { id: reserved.orderId },
+            select: { orderCode: true, userId: true },
+          })
+          .catch(() => null);
+        if (orderMeta) {
+          await this.jobQueue
+            .enqueue({
+              jobType: PAYMENT_REFUNDED_JOB_TYPE,
+              dedupeKey: `payment.refunded:${finalizedRefund.id}`,
+              priority: 2,
+              payload: {
+                refund_id: finalizedRefund.id,
+                payment_id: reserved.paymentId,
+                order_id: reserved.orderId,
+                order_code: orderMeta.orderCode,
+                user_id: orderMeta.userId,
+                amount: Number(refundAmount),
+                channel: input.channel,
+              },
+            })
+            .catch(() => undefined);
+        }
+      }
 
       const response = this.serializeRefund(finalizedRefund);
       await this.completeIdempotencyKey(

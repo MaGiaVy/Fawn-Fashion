@@ -20,6 +20,11 @@ import {
 } from '../common/api-response';
 import { uuidv7 } from '../common/uuidv7';
 import { InventoryService } from '../inventory/inventory.service';
+import { JOB_QUEUE, type JobQueue } from '../job-queue/job-queue.interface';
+import {
+  RETURN_APPROVED_JOB_TYPE,
+  RETURN_REJECTED_JOB_TYPE,
+} from '../notifications/notifications.types';
 import { PaymentsService } from '../payments/payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -73,6 +78,9 @@ export class ReturnsService {
     @Optional()
     @Inject(STORAGE_PROVIDER)
     private readonly storage?: StorageProvider,
+    @Optional()
+    @Inject(JOB_QUEUE)
+    private readonly jobQueue?: JobQueue,
   ) {}
 
   private serializeReturn(row: ReturnRequestWithRelations): ReturnRequestResponse {
@@ -773,7 +781,7 @@ export class ReturnsService {
     actorId: string,
     returnRequestId: string,
   ): Promise<ReturnRequestResponse> {
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.returnRequest.findUnique({
         where: { id: returnRequestId },
       });
@@ -826,6 +834,22 @@ export class ReturnsService {
 
       return this.serializeReturn(updated);
     });
+
+    await this.jobQueue
+      ?.enqueue({
+        jobType: RETURN_APPROVED_JOB_TYPE,
+        dedupeKey: `return.approved:${result.id}`,
+        payload: {
+          return_request_id: result.id,
+          return_code: result.return_code,
+          order_id: result.order_id,
+          order_code: result.order_code ?? '',
+          user_id: result.user_id,
+        },
+      })
+      .catch(() => undefined);
+
+    return result;
   }
 
   /** CS_STAFF / ADMIN: reject return request (REQUESTED | APPROVED -> REJECTED). */
@@ -843,7 +867,7 @@ export class ReturnsService {
       );
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.returnRequest.findUnique({
         where: { id: returnRequestId },
       });
@@ -895,6 +919,23 @@ export class ReturnsService {
 
       return this.serializeReturn(updated);
     });
+
+    await this.jobQueue
+      ?.enqueue({
+        jobType: RETURN_REJECTED_JOB_TYPE,
+        dedupeKey: `return.rejected:${result.id}`,
+        payload: {
+          return_request_id: result.id,
+          return_code: result.return_code,
+          order_id: result.order_id,
+          order_code: result.order_code ?? '',
+          user_id: result.user_id,
+          reason: rejectionReason,
+        },
+      })
+      .catch(() => undefined);
+
+    return result;
   }
 
   /**

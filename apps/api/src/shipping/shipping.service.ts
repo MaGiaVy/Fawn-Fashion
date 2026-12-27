@@ -1365,6 +1365,7 @@ export class ShippingService implements OnModuleInit {
           payload: {
             order_id: order.id,
             order_code: order.orderCode,
+            user_id: order.userId,
             tracking_code: locked.trackingCode,
           },
         };
@@ -1374,6 +1375,7 @@ export class ShippingService implements OnModuleInit {
           payload: {
             order_id: order.id,
             order_code: order.orderCode,
+            user_id: order.userId,
             tracking_code: locked.trackingCode,
           },
         };
@@ -1422,6 +1424,7 @@ export class ShippingService implements OnModuleInit {
           payload: {
             order_id: order.id,
             order_code: order.orderCode,
+            user_id: order.userId,
             tracking_code: locked.trackingCode,
           },
         };
@@ -1432,6 +1435,7 @@ export class ShippingService implements OnModuleInit {
           payload: {
             order_id: order.id,
             order_code: order.orderCode,
+            user_id: order.userId,
             tracking_code: locked.trackingCode,
             carrier_incident: mapped.carrierIncident,
           },

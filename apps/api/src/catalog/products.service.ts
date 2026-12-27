@@ -1515,4 +1515,41 @@ export class ProductsService {
 
     return result;
   }
+
+  /**
+   * Public cross-module API (CatalogModule): row-lock a product inside an open
+   * transaction before another module aggregates rating stats (Table Ownership).
+   */
+  async lockProductForUpdate(
+    productId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM products WHERE id = ${productId}::uuid FOR UPDATE`;
+  }
+
+  /**
+   * Public cross-module API (CatalogModule): persist precomputed avg_rating
+   * (DECIMAL(3,2)) and review_count supplied by ReviewsService (Table Ownership).
+   * Spec: docs/srs/07-review-and-notification.md (FR-11-05, BR-11-06, EC-11-01, EC-11-04).
+   */
+  async updateProductRatingStats(
+    productId: string,
+    stats: { avgRating: number; reviewCount: number },
+    tx?: Prisma.TransactionClient,
+  ): Promise<{ avgRating: number; reviewCount: number }> {
+    const db = tx ?? this.prisma;
+    const reviewCount = Math.max(0, Math.trunc(stats.reviewCount));
+    const avgRating =
+      reviewCount === 0 ? 0 : Math.round(Number(stats.avgRating) * 100) / 100;
+
+    await db.product.update({
+      where: { id: productId },
+      data: {
+        avgRating: avgRating.toFixed(2),
+        reviewCount,
+      },
+    });
+
+    return { avgRating, reviewCount };
+  }
 }

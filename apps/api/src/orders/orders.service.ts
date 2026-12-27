@@ -28,6 +28,10 @@ import { uuidv7 } from '../common/uuidv7';
 import { CouponService } from '../coupon/coupon.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { JOB_QUEUE, type JobQueue } from '../job-queue/job-queue.interface';
+import {
+  ORDER_CANCELLED_JOB_TYPE,
+  PAYMENT_FAILED_JOB_TYPE,
+} from '../notifications/notifications.types';
 import { PaymentsService } from '../payments/payments.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ShippingService } from '../shipping/shipping.service';
@@ -927,6 +931,7 @@ export class OrdersService implements OnModuleInit {
       }
     }
 
+    let expiredOrderMeta: { orderCode: string; userId: string } | null = null;
     const run = async (tx: Prisma.TransactionClient) => {
       const updated = await tx.order.updateMany({
         where: { id: orderId, orderStatus: 'PENDING_PAYMENT' },
@@ -940,6 +945,11 @@ export class OrdersService implements OnModuleInit {
       if (updated.count === 0) {
         return { expired: false, order_id: orderId };
       }
+
+      expiredOrderMeta = await tx.order.findUnique({
+        where: { id: orderId },
+        select: { orderCode: true, userId: true },
+      });
 
       await this.inventory.releaseReservation(orderId, null, reason, tx);
       await this.coupons.releaseUsage(tx, orderId);
@@ -974,7 +984,27 @@ export class OrdersService implements OnModuleInit {
 
       return { expired: true, order_id: orderId };
     };
-    return outerTx ? run(outerTx) : this.prisma.$transaction(run);
+    const result = outerTx
+      ? await run(outerTx)
+      : await this.prisma.$transaction(run);
+
+    if (result.expired && expiredOrderMeta) {
+      const meta = expiredOrderMeta as { orderCode: string; userId: string };
+      await this.jobQueue
+        ?.enqueue({
+          jobType: PAYMENT_FAILED_JOB_TYPE,
+          dedupeKey: `payment.failed:timeout:${orderId}`,
+          payload: {
+            order_id: orderId,
+            order_code: meta.orderCode,
+            user_id: meta.userId,
+            reason,
+          },
+        })
+        .catch(() => undefined);
+    }
+
+    return result;
   }
 
   /**
@@ -988,7 +1018,7 @@ export class OrdersService implements OnModuleInit {
   ): Promise<OrderResponse> {
     const reason = sanitizePlainText(rawReason) ?? 'Khách hàng tự hủy đơn';
 
-    return this.prisma.$transaction(async (tx) => {
+    const cancelled = await this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findFirst({
         where: { orderCode, userId },
         include: { items: true },
@@ -1101,6 +1131,21 @@ export class OrdersService implements OnModuleInit {
       });
       return this.serializeOrder(reloaded);
     });
+
+    await this.jobQueue
+      ?.enqueue({
+        jobType: ORDER_CANCELLED_JOB_TYPE,
+        dedupeKey: `order.cancelled:${cancelled.id}`,
+        payload: {
+          order_id: cancelled.id,
+          order_code: cancelled.order_code,
+          user_id: userId,
+          reason,
+        },
+      })
+      .catch(() => undefined);
+
+    return cancelled;
   }
 
   /**
@@ -1392,7 +1437,7 @@ export class OrdersService implements OnModuleInit {
       await this.shipping.cancelActiveShipmentForOrder(actorId, orderId, reason);
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const cancelled = await this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findUnique({
         where: { id: orderId },
         include: { items: true },
@@ -1499,6 +1544,21 @@ export class OrdersService implements OnModuleInit {
       });
       return this.serializeOrder(reloaded);
     });
+
+    await this.jobQueue
+      ?.enqueue({
+        jobType: ORDER_CANCELLED_JOB_TYPE,
+        dedupeKey: `order.cancelled:${cancelled.id}`,
+        payload: {
+          order_id: cancelled.id,
+          order_code: cancelled.order_code,
+          user_id: cancelled.user_id,
+          reason,
+        },
+      })
+      .catch(() => undefined);
+
+    return cancelled;
   }
 
   /** Customer order list (anti-IDOR: strictly filtered by userId). */

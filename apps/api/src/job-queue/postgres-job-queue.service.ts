@@ -43,7 +43,7 @@ function mapRawRow(row: RawJobRow): JobRecord {
   };
 }
 
-function redactError(err: unknown): string {
+export function redactError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   return msg
     .replace(/(bearer\s+|api[_-]?key[=:\s]+|token[=:\s]+|password[=:\s]+)[^\s,;]+/gi, '$1[REDACTED]')

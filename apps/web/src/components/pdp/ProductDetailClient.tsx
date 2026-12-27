@@ -11,6 +11,7 @@ import {
 } from '@/lib/catalog-api';
 import { formatVnd, type ProductSize } from '@/lib/storefront-data';
 import { useStorefront } from '@/components/storefront/StorefrontProvider';
+import { ProductReviewsSection } from './ProductReviewsSection';
 
 type GalleryMode = 'model' | 'split-2x2';
 type FitPref = 'slim' | 'regular' | 'relaxed';
@@ -708,6 +709,8 @@ export function ProductDetailClient({ slug }: { slug: string }) {
               </dl>
             </div>
           </section>
+
+          <ProductReviewsSection slug={product.slug} isClassic={isClassic} />
         </div>
       </main>
 
