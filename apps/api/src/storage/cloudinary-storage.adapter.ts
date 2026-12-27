@@ -20,6 +20,7 @@ const FOLDER_RULES: Record<UploadFolder, { prefix: string; maxBytes: number }> =
   categories: { prefix: 'fawn/categories', maxBytes: 3 * 1024 * 1024 },
   avatars: { prefix: 'fawn/avatars', maxBytes: 5 * 1024 * 1024 },
   reviews: { prefix: 'fawn/reviews', maxBytes: 5 * 1024 * 1024 },
+  returns: { prefix: 'fawn/returns', maxBytes: 5 * 1024 * 1024 },
 };
 
 /**
@@ -139,14 +140,38 @@ export class CloudinaryStorageAdapter implements StorageProvider {
       );
     }
 
-    const isAllowedLocalAsset = params.imageUrl.startsWith('/images/');
-    const isAllowedCloudinary = params.imageUrl.startsWith('https://res.cloudinary.com/');
-    if (!isAllowedCloudinary && !isAllowedLocalAsset) {
-      throw new BusinessException(
-        'VALIDATION_ERROR',
-        'URL ảnh phải thuộc Cloudinary CDN hợp lệ.',
-        HttpStatus.BAD_REQUEST,
-      );
+    if (folder === 'returns') {
+      const { cloudName } = this.getConfig();
+      const expectedPrefix = `https://res.cloudinary.com/${cloudName}/image/upload/`;
+      const suffix = params.imageUrl.startsWith(expectedPrefix)
+        ? params.imageUrl.slice(expectedPrefix.length)
+        : '';
+      const normalizedPath = suffix.replace(/^v\d+\//, '');
+      const hasUnsafeChars = /[?#\\]/.test(suffix) || suffix.includes('..');
+      const matchesKey =
+        normalizedPath === params.objectKey ||
+        (normalizedPath.startsWith(`${params.objectKey}.`) &&
+          /^(jpg|jpeg|png|webp)$/i.test(
+            normalizedPath.slice(params.objectKey.length + 1),
+          ));
+
+      if (!suffix || hasUnsafeChars || !matchesKey) {
+        throw new BusinessException(
+          'VALIDATION_ERROR',
+          'URL ảnh minh chứng phải thuộc đúng tài khoản Cloudinary của hệ thống và thư mục fawn/returns/.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    } else {
+      const isAllowedLocalAsset = params.imageUrl.startsWith('/images/');
+      const isAllowedCloudinary = params.imageUrl.startsWith('https://res.cloudinary.com/');
+      if (!isAllowedCloudinary && !isAllowedLocalAsset) {
+        throw new BusinessException(
+          'VALIDATION_ERROR',
+          'URL ảnh phải thuộc Cloudinary CDN hợp lệ.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
     }
 
     if (params.mimeType && !ALLOWED_IMAGE_MIME_TYPES.has(params.mimeType)) {

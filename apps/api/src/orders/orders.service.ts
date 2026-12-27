@@ -13,6 +13,8 @@ import type {
   OrderStatusHistory,
   PaymentStatus,
   Prisma,
+  ReturnRequest,
+  ReturnStatus,
   ShipmentStatus,
 } from '@prisma/client';
 import { CartService } from '../cart/cart.service';
@@ -72,6 +74,10 @@ export interface CreateOrderResult {
 type OrderWithRelations = Order & {
   items: OrderItem[];
   statusHistory?: OrderStatusHistory[];
+  returnRequest?: Pick<
+    ReturnRequest,
+    'id' | 'returnCode' | 'status' | 'reasonCode' | 'calculatedRefundAmount' | 'createdAt'
+  > | null;
 };
 
 function isPrismaUniqueError(err: unknown): boolean {
@@ -167,6 +173,22 @@ export class OrdersService implements OnModuleInit {
               reason: h.reason,
               created_at: h.createdAt.toISOString(),
             })),
+          }
+        : {}),
+      ...(row.returnRequest !== undefined
+        ? {
+            return_request: row.returnRequest
+              ? {
+                  id: row.returnRequest.id,
+                  return_code: row.returnRequest.returnCode,
+                  status: row.returnRequest.status,
+                  reason_code: row.returnRequest.reasonCode,
+                  calculated_refund_amount: Number(
+                    row.returnRequest.calculatedRefundAmount,
+                  ),
+                  created_at: row.returnRequest.createdAt.toISOString(),
+                }
+              : null,
           }
         : {}),
     };
@@ -813,6 +835,81 @@ export class OrdersService implements OnModuleInit {
   }
 
   /**
+   * Table-ownership public API for ReturnsService and PaymentsService
+   * to sync Order return_status (and optionally payment_status / return_requests.status)
+   * and append order_status_history inside an existing Prisma transaction.
+   */
+  async syncOrderReturnInTx(
+    tx: Prisma.TransactionClient,
+    input: {
+      orderId: string;
+      returnStatus: ReturnStatus;
+      nextPaymentStatus?: PaymentStatus;
+      returnRequestId?: string;
+      actorType: 'CUSTOMER' | 'STAFF' | 'SYSTEM';
+      actorId: string | null;
+      reason: string;
+      fromReturnStatus?: ReturnStatus | null;
+      fromPaymentStatus?: PaymentStatus | null;
+    },
+  ): Promise<void> {
+    const current = await tx.order.findUniqueOrThrow({
+      where: { id: input.orderId },
+      select: { returnStatus: true, paymentStatus: true },
+    });
+
+    await tx.order.update({
+      where: { id: input.orderId },
+      data: {
+        returnStatus: input.returnStatus,
+        ...(input.nextPaymentStatus
+          ? { paymentStatus: input.nextPaymentStatus }
+          : {}),
+      },
+    });
+
+    if (input.returnRequestId && input.returnStatus === 'REFUNDED') {
+      await tx.returnRequest.updateMany({
+        where: { id: input.returnRequestId },
+        data: { status: 'REFUNDED' },
+      });
+    }
+
+    const historyEntries: Prisma.OrderStatusHistoryCreateManyInput[] = [];
+    const fromRet = input.fromReturnStatus ?? current.returnStatus;
+    if (fromRet !== input.returnStatus) {
+      historyEntries.push({
+        orderId: input.orderId,
+        axis: 'RETURN',
+        fromStatus: fromRet,
+        toStatus: input.returnStatus,
+        actorType: input.actorType,
+        actorId: input.actorId,
+        reason: input.reason,
+      });
+    }
+    if (
+      input.nextPaymentStatus &&
+      (input.fromPaymentStatus ?? current.paymentStatus) !==
+        input.nextPaymentStatus
+    ) {
+      historyEntries.push({
+        orderId: input.orderId,
+        axis: 'PAYMENT',
+        fromStatus: input.fromPaymentStatus ?? current.paymentStatus,
+        toStatus: input.nextPaymentStatus,
+        actorType: input.actorType,
+        actorId: input.actorId,
+        reason: input.reason,
+      });
+    }
+
+    if (historyEntries.length > 0) {
+      await tx.orderStatusHistory.createMany({ data: historyEntries });
+    }
+  }
+
+  /**
    * Releases stock reservation + coupon usage and cancels an unpaid ONLINE order on PAYMENT_TIMEOUT.
    * Per FR-07-10 / UC-07-05: performs a final ZaloPay query before cancelling so orders
    * that were just paid (missed webhook) are settled instead of wrongly cancelled.
@@ -920,33 +1017,55 @@ export class OrdersService implements OnModuleInit {
         );
       }
 
-      const nextPaymentStatus: PaymentStatus =
+      const desiredPaymentStatus: PaymentStatus =
         order.paymentStatus === 'PAID'
           ? 'REFUND_PENDING'
           : order.paymentStatus === 'PENDING'
             ? 'FAILED'
             : order.paymentStatus;
 
-      await tx.order.update({
-        where: { id: order.id },
+      // Atomic conditional claim prevents race with concurrent GHN PICKED_UP webhook or double cancel
+      const claimed = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          userId,
+          orderStatus: { in: cancellableStatuses },
+          shipmentStatus: 'NOT_CREATED',
+        },
         data: {
           orderStatus: 'CANCELLED',
-          paymentStatus: nextPaymentStatus,
           cancelReason: reason,
           cancelledBy: userId,
           cancelledAt: new Date(),
         },
       });
+      if (claimed.count === 0) {
+        throw new BusinessException(
+          'ORDER_CANCEL_NOT_ALLOWED',
+          'Đơn hàng đã chuyển sang bước đóng gói hoặc bàn giao vận chuyển nên không thể tự hủy.',
+          HttpStatus.CONFLICT,
+        );
+      }
 
       await this.inventory.releaseReservation(order.id, userId, reason, tx);
       await this.coupons.releaseUsage(tx, order.id);
 
-      if (nextPaymentStatus !== order.paymentStatus && this.payments) {
-        await this.payments.syncPaymentStatusForOrderCancelInTx(
-          tx,
-          order.id,
-          nextPaymentStatus,
-        );
+      let effectivePaymentStatus: PaymentStatus = order.paymentStatus;
+      if (desiredPaymentStatus !== order.paymentStatus) {
+        const paymentSynced = this.payments
+          ? await this.payments.syncPaymentStatusForOrderCancelInTx(
+              tx,
+              order.id,
+              desiredPaymentStatus,
+            )
+          : true;
+        if (paymentSynced !== false) {
+          effectivePaymentStatus = desiredPaymentStatus;
+          await tx.order.update({
+            where: { id: order.id },
+            data: { paymentStatus: effectivePaymentStatus },
+          });
+        }
       }
 
       const historyEntries: Prisma.OrderStatusHistoryCreateManyInput[] = [
@@ -960,14 +1079,412 @@ export class OrdersService implements OnModuleInit {
           reason,
         },
       ];
-      if (nextPaymentStatus !== order.paymentStatus) {
+      if (effectivePaymentStatus !== order.paymentStatus) {
         historyEntries.push({
           orderId: order.id,
           axis: 'PAYMENT',
           fromStatus: order.paymentStatus,
-          toStatus: nextPaymentStatus,
+          toStatus: effectivePaymentStatus,
           actorType: 'CUSTOMER',
           actorId: userId,
+          reason,
+        });
+      }
+      await tx.orderStatusHistory.createMany({ data: historyEntries });
+
+      const reloaded = await tx.order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: {
+          items: true,
+          statusHistory: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+      return this.serializeOrder(reloaded);
+    });
+  }
+
+  /**
+   * Customer confirms receipt of a DELIVERED order -> COMPLETED (closes 7-day return window).
+   * Strictly scoped by userId (anti-IDOR 404).
+   */
+  async confirmReceivedByCustomer(
+    userId: string,
+    orderCode: string,
+  ): Promise<OrderResponse> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { orderCode, userId },
+      });
+      if (!order) {
+        throw new BusinessException(
+          'RESOURCE_NOT_FOUND',
+          'Không tìm thấy đơn hàng.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+
+      const allowedReturnStatuses: ReturnStatus[] = [
+        'NONE',
+        'REJECTED',
+        'CANCELLED_BY_CUSTOMER',
+      ];
+      if (
+        order.orderStatus !== 'DELIVERED' ||
+        !allowedReturnStatuses.includes(order.returnStatus)
+      ) {
+        throw new BusinessException(
+          'ORDER_INVALID_TRANSITION',
+          'Chỉ có thể xác nhận hoàn tất khi đơn hàng đã giao và không có yêu cầu trả hàng đang mở.',
+          HttpStatus.CONFLICT,
+        );
+      }
+
+      await tx.order.update({
+        where: { id: order.id },
+        data: {
+          orderStatus: 'COMPLETED',
+          completedAt: new Date(),
+        },
+      });
+
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          axis: 'ORDER',
+          fromStatus: 'DELIVERED',
+          toStatus: 'COMPLETED',
+          actorType: 'CUSTOMER',
+          actorId: userId,
+          reason: 'Khách hàng xác nhận đã nhận đủ hàng',
+        },
+      });
+
+      const reloaded = await tx.order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: {
+          items: true,
+          statusHistory: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+      return this.serializeOrder(reloaded);
+    });
+  }
+
+  /** Admin/Staff: list all orders with 4-axis filters. */
+  async listForAdmin(query: {
+    page?: number;
+    limit?: number;
+    orderStatus?: OrderStatus;
+    paymentStatus?: PaymentStatus;
+    shipmentStatus?: ShipmentStatus;
+    returnStatus?: ReturnStatus;
+    q?: string;
+  }): Promise<{ items: OrderResponse[]; meta: PaginationMeta }> {
+    const page = Math.max(1, Number.isFinite(query.page) ? Math.floor(query.page!) : 1);
+    const limit = Math.min(
+      100,
+      Math.max(1, Number.isFinite(query.limit) ? Math.floor(query.limit!) : 20),
+    );
+    const where: Prisma.OrderWhereInput = {
+      ...(query.orderStatus ? { orderStatus: query.orderStatus } : {}),
+      ...(query.paymentStatus ? { paymentStatus: query.paymentStatus } : {}),
+      ...(query.shipmentStatus ? { shipmentStatus: query.shipmentStatus } : {}),
+      ...(query.returnStatus ? { returnStatus: query.returnStatus } : {}),
+      ...(query.q?.trim()
+        ? {
+            orderCode: {
+              contains: query.q.trim().toUpperCase(),
+              mode: 'insensitive',
+            },
+          }
+        : {}),
+    };
+
+    const [total, rows] = await Promise.all([
+      this.prisma.order.count({ where }),
+      this.prisma.order.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+        include: { items: true },
+      }),
+    ]);
+
+    return {
+      items: rows.map((r) => this.serializeOrder(r)),
+      meta: buildPaginationMeta(page, limit, total),
+    };
+  }
+
+  /** Admin/Staff: get full order detail by UUID. */
+  async getForAdmin(orderId: string): Promise<OrderResponse> {
+    const row = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        items: true,
+        statusHistory: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+    if (!row) {
+      throw new BusinessException(
+        'RESOURCE_NOT_FOUND',
+        'Không tìm thấy đơn hàng.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+    return this.serializeOrder(row);
+  }
+
+  /** Admin/Staff: confirm a COD order (PENDING_CONFIRMATION -> CONFIRMED). */
+  async confirmOrderByAdmin(
+    actorId: string,
+    orderId: string,
+  ): Promise<OrderResponse> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({ where: { id: orderId } });
+      if (!order) {
+        throw new BusinessException(
+          'RESOURCE_NOT_FOUND',
+          'Không tìm thấy đơn hàng.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      if (order.orderStatus !== 'PENDING_CONFIRMATION') {
+        throw new BusinessException(
+          'ORDER_INVALID_TRANSITION',
+          'Chỉ có thể xác nhận đơn hàng đang ở trạng thái PENDING_CONFIRMATION.',
+          HttpStatus.CONFLICT,
+        );
+      }
+      await tx.order.update({
+        where: { id: order.id },
+        data: { orderStatus: 'CONFIRMED', confirmedAt: new Date() },
+      });
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          axis: 'ORDER',
+          fromStatus: 'PENDING_CONFIRMATION',
+          toStatus: 'CONFIRMED',
+          actorType: 'STAFF',
+          actorId,
+          reason: 'Nhân viên xác nhận đơn hàng COD',
+        },
+      });
+      const reloaded = await tx.order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: {
+          items: true,
+          statusHistory: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+      return this.serializeOrder(reloaded);
+    });
+  }
+
+  /** Admin/Staff: move CONFIRMED order into PACKING. */
+  async packOrderByAdmin(
+    actorId: string,
+    orderId: string,
+  ): Promise<OrderResponse> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({ where: { id: orderId } });
+      if (!order) {
+        throw new BusinessException(
+          'RESOURCE_NOT_FOUND',
+          'Không tìm thấy đơn hàng.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+      if (order.orderStatus !== 'CONFIRMED') {
+        throw new BusinessException(
+          'ORDER_INVALID_TRANSITION',
+          'Chỉ có thể chuyển sang đóng gói khi đơn hàng đã CONFIRMED.',
+          HttpStatus.CONFLICT,
+        );
+      }
+      if (order.paymentMethod === 'ZALOPAY' && order.paymentStatus !== 'PAID') {
+        throw new BusinessException(
+          'ORDER_INVALID_TRANSITION',
+          'Đơn thanh toán ZaloPay phải ở trạng thái PAID trước khi đóng gói.',
+          HttpStatus.CONFLICT,
+        );
+      }
+      await tx.order.update({
+        where: { id: order.id },
+        data: { orderStatus: 'PACKING' },
+      });
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          axis: 'ORDER',
+          fromStatus: 'CONFIRMED',
+          toStatus: 'PACKING',
+          actorType: 'STAFF',
+          actorId,
+          reason: 'Kho bắt đầu đóng gói đơn hàng',
+        },
+      });
+      const reloaded = await tx.order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: {
+          items: true,
+          statusHistory: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+      return this.serializeOrder(reloaded);
+    });
+  }
+
+  /**
+   * Backoffice cancel before carrier pickup (UC-ORD-04, FR-ORD-14).
+   * Allowed up to PACKING as long as shipment_status is NOT_CREATED, READY_TO_PICK, or PICKING.
+   * Cancels active GHN shipment first (outside TX) if one exists.
+   */
+  async cancelOrderByAdmin(
+    actorId: string,
+    orderId: string,
+    rawReason: string,
+  ): Promise<OrderResponse> {
+    const reason = sanitizePlainText(rawReason) ?? 'Nhân viên hủy đơn hàng';
+
+    const preCheck = await this.prisma.order.findUnique({
+      where: { id: orderId },
+    });
+    if (!preCheck) {
+      throw new BusinessException(
+        'RESOURCE_NOT_FOUND',
+        'Không tìm thấy đơn hàng.',
+        HttpStatus.NOT_FOUND,
+      );
+    }
+
+    const staffCancellableStatuses: OrderStatus[] = [
+      'PENDING_PAYMENT',
+      'PENDING_CONFIRMATION',
+      'CONFIRMED',
+      'PACKING',
+    ];
+    const prePickupShipStatuses: ShipmentStatus[] = [
+      'NOT_CREATED',
+      'READY_TO_PICK',
+      'PICKING',
+      'CANCELLED',
+    ];
+    if (
+      !staffCancellableStatuses.includes(preCheck.orderStatus) ||
+      !prePickupShipStatuses.includes(preCheck.shipmentStatus)
+    ) {
+      throw new BusinessException(
+        'ORDER_CANCEL_NOT_ALLOWED',
+        'Đơn hàng đã bàn giao vận chuyển (PICKED_UP) hoặc đã kết thúc nên không thể hủy.',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    // Cancel active GHN shipment before DB transaction if already created
+    if (
+      (preCheck.shipmentStatus === 'READY_TO_PICK' ||
+        preCheck.shipmentStatus === 'PICKING') &&
+      this.shipping
+    ) {
+      await this.shipping.cancelActiveShipmentForOrder(actorId, orderId, reason);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: { items: true },
+      });
+      if (!order) {
+        throw new BusinessException(
+          'RESOURCE_NOT_FOUND',
+          'Không tìm thấy đơn hàng.',
+          HttpStatus.NOT_FOUND,
+        );
+      }
+
+      if (
+        !staffCancellableStatuses.includes(order.orderStatus) ||
+        !prePickupShipStatuses.includes(order.shipmentStatus)
+      ) {
+        throw new BusinessException(
+          'ORDER_CANCEL_NOT_ALLOWED',
+          'Đơn hàng đã bàn giao vận chuyển (PICKED_UP) hoặc đã kết thúc nên không thể hủy.',
+          HttpStatus.CONFLICT,
+        );
+      }
+
+      const desiredPaymentStatus: PaymentStatus =
+        order.paymentStatus === 'PAID'
+          ? 'REFUND_PENDING'
+          : order.paymentStatus === 'PENDING'
+            ? 'FAILED'
+            : order.paymentStatus;
+
+      // Atomic conditional claim prevents race with concurrent GHN PICKED_UP webhook or double cancel
+      const claimed = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          orderStatus: { in: staffCancellableStatuses },
+          shipmentStatus: { in: prePickupShipStatuses },
+        },
+        data: {
+          orderStatus: 'CANCELLED',
+          cancelReason: reason,
+          cancelledBy: actorId,
+          cancelledAt: new Date(),
+        },
+      });
+      if (claimed.count === 0) {
+        throw new BusinessException(
+          'ORDER_CANCEL_NOT_ALLOWED',
+          'Đơn hàng đã bàn giao vận chuyển (PICKED_UP) hoặc đã kết thúc nên không thể hủy.',
+          HttpStatus.CONFLICT,
+        );
+      }
+
+      await this.inventory.releaseReservation(order.id, actorId, reason, tx);
+      await this.coupons.releaseUsage(tx, order.id);
+
+      let effectivePaymentStatus: PaymentStatus = order.paymentStatus;
+      if (desiredPaymentStatus !== order.paymentStatus) {
+        const paymentSynced = this.payments
+          ? await this.payments.syncPaymentStatusForOrderCancelInTx(
+              tx,
+              order.id,
+              desiredPaymentStatus,
+            )
+          : true;
+        if (paymentSynced !== false) {
+          effectivePaymentStatus = desiredPaymentStatus;
+          await tx.order.update({
+            where: { id: order.id },
+            data: { paymentStatus: effectivePaymentStatus },
+          });
+        }
+      }
+
+      const historyEntries: Prisma.OrderStatusHistoryCreateManyInput[] = [
+        {
+          orderId: order.id,
+          axis: 'ORDER',
+          fromStatus: order.orderStatus,
+          toStatus: 'CANCELLED',
+          actorType: 'STAFF',
+          actorId,
+          reason,
+        },
+      ];
+      if (effectivePaymentStatus !== order.paymentStatus) {
+        historyEntries.push({
+          orderId: order.id,
+          axis: 'PAYMENT',
+          fromStatus: order.paymentStatus,
+          toStatus: effectivePaymentStatus,
+          actorType: 'STAFF',
+          actorId,
           reason,
         });
       }
@@ -1014,7 +1531,19 @@ export class OrdersService implements OnModuleInit {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: (page - 1) * limit,
         take: limit,
-        include: { items: true },
+        include: {
+          items: true,
+          returnRequest: {
+            select: {
+              id: true,
+              returnCode: true,
+              status: true,
+              reasonCode: true,
+              calculatedRefundAmount: true,
+              createdAt: true,
+            },
+          },
+        },
       }),
     ]);
 
@@ -1034,6 +1563,16 @@ export class OrdersService implements OnModuleInit {
       include: {
         items: true,
         statusHistory: { orderBy: { createdAt: 'asc' } },
+        returnRequest: {
+          select: {
+            id: true,
+            returnCode: true,
+            status: true,
+            reasonCode: true,
+            calculatedRefundAmount: true,
+            createdAt: true,
+          },
+        },
       },
     });
     if (!row) {

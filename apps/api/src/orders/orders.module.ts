@@ -6,9 +6,14 @@ import { InventoryModule } from '../inventory/inventory.module';
 import { JobQueueModule } from '../job-queue/job-queue.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { ShippingModule } from '../shipping/shipping.module';
+import { StorageModule } from '../storage/storage.module';
 import { UsersModule } from '../users/users.module';
+import { AdminOrdersController } from './admin-orders.controller';
+import { AdminReturnsController } from './admin-returns.controller';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
+import { ReturnsController } from './returns.controller';
+import { ReturnsService } from './returns.service';
 
 @Module({
   imports: [
@@ -20,9 +25,15 @@ import { OrdersService } from './orders.service';
     CartModule,
     UsersModule,
     JobQueueModule,
+    StorageModule,
   ],
-  controllers: [OrdersController],
-  providers: [OrdersService],
-  exports: [OrdersService],
+  controllers: [
+    OrdersController,
+    AdminOrdersController,
+    ReturnsController,
+    AdminReturnsController,
+  ],
+  providers: [OrdersService, ReturnsService],
+  exports: [OrdersService, ReturnsService],
 })
 export class OrdersModule {}

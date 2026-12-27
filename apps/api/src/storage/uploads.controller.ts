@@ -21,7 +21,7 @@ import {
 } from './storage-provider.interface';
 
 export class CreateUploadSignatureDto {
-  @IsIn(['products', 'categories', 'avatars', 'reviews'])
+  @IsIn(['products', 'categories', 'avatars', 'reviews', 'returns'])
   folder!: UploadFolder;
 
   @IsString()

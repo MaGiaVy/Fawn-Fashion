@@ -201,16 +201,21 @@ export class PaymentsService implements OnModuleInit {
     });
   }
 
-  /** Table-ownership public API for OrdersService when customer cancels an order. */
+  /** Table-ownership public API for OrdersService when customer/staff cancels an order. */
   async syncPaymentStatusForOrderCancelInTx(
     tx: Prisma.TransactionClient,
     orderId: string,
     nextPaymentStatus: PaymentStatus,
-  ): Promise<void> {
-    await tx.payment.updateMany({
-      where: { orderId },
+  ): Promise<boolean> {
+    const where: Prisma.PaymentWhereInput =
+      nextPaymentStatus === 'REFUND_PENDING'
+        ? { orderId, status: 'PAID' }
+        : { orderId };
+    const result = await tx.payment.updateMany({
+      where,
       data: { status: nextPaymentStatus },
     });
+    return result.count > 0;
   }
 
   /**
@@ -2010,6 +2015,17 @@ export class PaymentsService implements OnModuleInit {
                 ]
               : [],
         });
+
+        if (refundStatus === 'SUCCEEDED' && input.return_request_id) {
+          await this.orders.syncOrderReturnInTx(tx, {
+            orderId: reserved.orderId,
+            returnStatus: 'REFUNDED',
+            returnRequestId: input.return_request_id,
+            actorType: 'STAFF',
+            actorId,
+            reason: `Hoàn tiền yêu cầu trả hàng thành công (${Number(refundAmount)}₫)`,
+          });
+        }
 
         return refund;
       });

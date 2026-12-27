@@ -685,6 +685,31 @@ export class ShippingService implements OnModuleInit {
     return this.serializeShipment(updated);
   }
 
+  /**
+   * Table-ownership public API for OrdersService (UC-ORD-04, FR-ORD-14):
+   * Cancels an active GHN shipment for an order before carrier pickup.
+   * Returns true if a shipment was cancelled, false if none was active,
+   * or throws 409 SHIPMENT_ALREADY_PICKED_UP if carrier already picked up.
+   */
+  async cancelActiveShipmentForOrder(
+    actorId: string,
+    orderId: string,
+    reason?: string,
+  ): Promise<boolean> {
+    const activeShipment = await this.prisma.shipment.findFirst({
+      where: {
+        orderId,
+        status: { not: 'CANCELLED' },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!activeShipment) {
+      return false;
+    }
+    await this.cancelShipment(actorId, activeShipment.id, reason);
+    return true;
+  }
+
   /** Admin/Staff: Get GHN print label URL (A5 or 80x80). */
   async getPrintLabel(
     shipmentId: string,

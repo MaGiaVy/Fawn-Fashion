@@ -181,6 +181,15 @@ export interface OrderStatusHistoryResponse {
   created_at: string;
 }
 
+export interface OrderReturnSummaryResponse {
+  id: string;
+  return_code: string;
+  status: ReturnStatus;
+  reason_code: string;
+  calculated_refund_amount: number;
+  created_at: string;
+}
+
 export interface OrderResponse {
   id: string;
   order_code: string;
@@ -210,4 +219,5 @@ export interface OrderResponse {
   updated_at: string;
   items: OrderItemResponse[];
   status_history?: OrderStatusHistoryResponse[];
+  return_request?: OrderReturnSummaryResponse | null;
 }

@@ -177,4 +177,18 @@ export class OrdersController {
     );
     return okResponse(data);
   }
+
+  @Post(':orderCode/confirm-received')
+  @RequirePermissions(PERMISSIONS.CUSTOMER_SELF_WRITE)
+  @HttpCode(HttpStatus.OK)
+  async confirmReceived(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('orderCode') orderCode: string,
+  ) {
+    const data = await this.orders.confirmReceivedByCustomer(
+      user.id,
+      orderCode,
+    );
+    return okResponse(data);
+  }
 }

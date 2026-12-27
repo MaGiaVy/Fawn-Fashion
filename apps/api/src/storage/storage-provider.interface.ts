@@ -1,6 +1,6 @@
 export const STORAGE_PROVIDER = Symbol('STORAGE_PROVIDER');
 
-export type UploadFolder = 'products' | 'categories' | 'avatars' | 'reviews';
+export type UploadFolder = 'products' | 'categories' | 'avatars' | 'reviews' | 'returns';
 
 export interface CreateUploadSignatureInput {
   folder: UploadFolder;

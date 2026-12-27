@@ -57,15 +57,28 @@ function formatDateTimeVi(iso: string | null | undefined): string {
   }).format(d);
 }
 
-export function OrderTrackingPanel({ isClassic }: { isClassic: boolean }) {
+export function OrderTrackingPanel({
+  isClassic,
+  orderCode,
+}: {
+  isClassic: boolean;
+  orderCode?: string;
+}) {
   const [orders, setOrders] = useState<OrderData[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!orderCode);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(null);
+  const [selectedOrderCode, setSelectedOrderCode] = useState<string | null>(
+    orderCode ?? null,
+  );
   const [tracking, setTracking] = useState<OrderTrackingData | null>(null);
   const [trackingLoading, setTrackingLoading] = useState(false);
 
   const loadOrders = useCallback(async () => {
+    if (orderCode) {
+      setSelectedOrderCode(orderCode);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -83,11 +96,17 @@ export function OrderTrackingPanel({ isClassic }: { isClassic: boolean }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [orderCode]);
 
   useEffect(() => {
     void loadOrders();
   }, [loadOrders]);
+
+  useEffect(() => {
+    if (orderCode) {
+      setSelectedOrderCode(orderCode);
+    }
+  }, [orderCode]);
 
   useEffect(() => {
     if (!selectedOrderCode) {
@@ -110,6 +129,116 @@ export function OrderTrackingPanel({ isClassic }: { isClassic: boolean }) {
       active = false;
     };
   }, [selectedOrderCode]);
+
+  if (orderCode) {
+    return (
+      <section
+        className={
+          isClassic
+            ? 'border border-roast/30 bg-cream p-4 sm:p-5'
+            : 'border border-ink/15 bg-surface p-4 sm:p-5'
+        }
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-ink/15 pb-3">
+          <div>
+            <p
+              className={
+                isClassic
+                  ? 'font-mono text-[10px] uppercase tracking-wider text-primary'
+                  : 'font-mono text-[10px] uppercase tracking-wider text-ink'
+              }
+            >
+              {isClassic ? 'HÀNH TRÌNH BƯU KIỆN · GHN' : 'GHN TRACKING'}
+            </p>
+            <h3
+              className={
+                isClassic
+                  ? 'mt-0.5 font-display text-lg text-roast'
+                  : 'mt-0.5 font-headline text-lg text-ink'
+              }
+            >
+              Theo dõi vận chuyển
+            </h3>
+          </div>
+          <div className="text-right">
+            <p className="font-mono text-[10px] uppercase text-subtle">
+              Mã vận đơn GHN
+            </p>
+            <p
+              className={
+                isClassic
+                  ? 'font-mono text-sm font-semibold text-primary'
+                  : 'font-mono text-sm font-semibold text-ink'
+              }
+            >
+              {tracking?.shipment?.tracking_code ?? 'Chưa tạo vận đơn'}
+            </p>
+          </div>
+        </div>
+
+        {tracking?.shipment && (
+          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border border-ink/15 bg-bg px-3 py-2 font-mono text-[11px]">
+            <span>ĐVVC: {tracking.shipment.carrier}</span>
+            <span>
+              Dự kiến giao: {formatDateTimeVi(tracking.shipment.expected_delivery_at)}
+            </span>
+            <span>Khối lượng: {tracking.shipment.weight_grams}g</span>
+            {tracking.shipment.cod_amount > 0 && (
+              <span className="tabular-price">
+                Thu hộ COD: {formatVnd(tracking.shipment.cod_amount)}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="mt-4">
+          {trackingLoading ? (
+            <p className="font-mono text-xs text-subtle">
+              Đang tải hành trình từ GHN...
+            </p>
+          ) : !tracking || tracking.events.length === 0 ? (
+            <p className="border border-ink/15 bg-bg p-3 font-body text-xs text-muted">
+              Đơn hàng đang được chuẩn bị tại kho Fawn. Mã vận đơn và các mốc hành trình GHN sẽ cập nhật ngay khi kiện hàng được bàn giao.
+            </p>
+          ) : (
+            <ol className="space-y-3 border-l border-ink/30 pl-4">
+              {[...tracking.events].reverse().map((ev, idx) => (
+                <li key={ev.id} className="relative">
+                  <span
+                    className={`absolute -left-[21px] top-1.5 h-2.5 w-2.5 border ${
+                      idx === 0
+                        ? isClassic
+                          ? 'border-primary bg-primary'
+                          : 'border-ink bg-ink'
+                        : 'border-ink/40 bg-bg'
+                    }`}
+                  />
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="font-label text-xs uppercase">
+                      {SHIPMENT_STATUS_VI[ev.mapped_status] ?? ev.mapped_status}
+                    </span>
+                    <span className="font-mono text-[10px] text-subtle">
+                      {formatDateTimeVi(ev.occurred_at)}
+                    </span>
+                  </div>
+                  {ev.description && (
+                    <p className="mt-0.5 font-body text-xs text-muted">
+                      {ev.description}
+                    </p>
+                  )}
+                  {ev.location && (
+                    <p className="font-mono text-[10px] text-subtle">
+                      {ev.location}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   const selectedOrder =
     orders.find((o) => o.order_code === selectedOrderCode) ?? null;
@@ -280,9 +409,25 @@ export function OrderTrackingPanel({ isClassic }: { isClassic: boolean }) {
                 <p className="font-mono text-[10px] uppercase text-subtle">
                   Mã đơn hàng
                 </p>
-                <p className="font-mono text-base font-semibold">
-                  {selectedOrder.order_code}
-                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="font-mono text-base font-semibold">
+                    {selectedOrder.order_code}
+                  </p>
+                  <Link
+                    href={
+                      isClassic
+                        ? `/orders/${selectedOrder.order_code}?era=1968`
+                        : `/orders/${selectedOrder.order_code}`
+                    }
+                    className={
+                      isClassic
+                        ? 'border border-primary px-2 py-0.5 font-label text-[10px] uppercase text-primary hover:bg-primary hover:text-on-primary'
+                        : 'border border-ink px-2 py-0.5 font-label text-[10px] uppercase text-ink hover:bg-ink hover:text-on-ink'
+                    }
+                  >
+                    Chi tiết & Trả hàng →
+                  </Link>
+                </div>
               </div>
               <div className="text-right">
                 <p className="font-mono text-[10px] uppercase text-subtle">
