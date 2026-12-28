@@ -6,6 +6,7 @@ import type {
   ReturnStatus,
   ShipmentStatus,
 } from '@prisma/client';
+import { redactObject } from '../common/log-redaction';
 
 export const MAX_PAYMENT_ATTEMPTS = 3;
 export const MIN_RETRY_REMAINING_MS = 60_000;
@@ -25,9 +26,6 @@ export type PaymentSource =
   | 'WEBHOOK_SIMULATION';
 
 export type ReconciliationStatus = 'UNRECONCILED' | 'MATCHED' | 'DISCREPANCY';
-
-const SENSITIVE_KEY_PATTERN =
-  /(key1|key2|secret|password|token|authorization|cookie|mac|signature|card|pan|cvv|cvc|pin|otp)/i;
 
 export function isProductionEnvironment(): boolean {
   const appEnv = (process.env.APP_ENV ?? '').trim().toLowerCase();
@@ -84,6 +82,37 @@ export function assertPaymentSecurityConfig(): void {
       );
     }
   }
+
+  if (isProd) {
+    const callbackUrl = process.env.ZALOPAY_CALLBACK_URL?.trim();
+    const returnUrl = process.env.ZALOPAY_RETURN_URL?.trim();
+    for (const [name, raw] of [
+      ['ZALOPAY_CALLBACK_URL', callbackUrl],
+      ['ZALOPAY_RETURN_URL', returnUrl],
+    ] as const) {
+      if (!raw) {
+        throw new Error(
+          `SECURITY BOOT GUARD: ${name} is required in production.`,
+        );
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(raw);
+      } catch {
+        throw new Error(
+          `SECURITY BOOT GUARD: ${name} must be a valid URL in production.`,
+        );
+      }
+      if (
+        parsed.protocol !== 'https:' ||
+        /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i.test(parsed.hostname)
+      ) {
+        throw new Error(
+          `SECURITY BOOT GUARD: ${name} must be a public https:// URL (not localhost) in production.`,
+        );
+      }
+    }
+  }
 }
 
 export function computeHmacSha256Hex(payload: string, secret: string): string {
@@ -133,23 +162,9 @@ export function generateMerchantRefundId(now: Date = new Date()): string {
   return `${yy}${mm}${dd}_${appId}_${suffix}`;
 }
 
-/** Recursively redacts secrets, MAC keys, tokens, and card fields before DB/log storage. */
+/** Recursively redacts secrets, MAC keys, tokens, PII, and card fields before DB/log storage. */
 export function redactSensitivePayload(value: unknown, depth = 0): unknown {
-  if (depth > 6) return '[TRUNCATED]';
-  if (value === null || value === undefined) return value;
-  if (typeof value !== 'object') return value;
-  if (Array.isArray(value)) {
-    return value.map((item) => redactSensitivePayload(item, depth + 1));
-  }
-  const out: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-    if (SENSITIVE_KEY_PATTERN.test(key)) {
-      out[key] = '[REDACTED]';
-    } else {
-      out[key] = redactSensitivePayload(val, depth + 1);
-    }
-  }
-  return out;
+  return redactObject(value, depth);
 }
 
 export function sanitizeWebhookHeaders(

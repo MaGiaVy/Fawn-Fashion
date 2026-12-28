@@ -1,0 +1,96 @@
+# Render Blueprint — Fawn Fashion API (V1.0 $0/no-card Free Web Service)
+# Deploy via Render Dashboard -> New -> Blueprint -> connect MaGiaVy/Fawn-Fashion.
+services:
+  - type: web
+    name: fawn-api
+    runtime: node
+    plan: free
+    region: singapore
+    autoDeploy: true
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @fawn/api prisma:generate && pnpm --filter @fawn/api build
+    startCommand: pnpm --filter @fawn/api prisma:migrate && pnpm --filter @fawn/api start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_ENV
+        value: production
+      - key: APP_VERSION
+        value: 1.0.0
+      - key: BCRYPT_COST
+        value: "12"
+      - key: JWT_ACCESS_TTL
+        value: 15m
+      - key: JWT_REFRESH_TTL_DAYS
+        value: "7"
+      - key: GUEST_CART_TTL_DAYS
+        value: "14"
+      - key: JOB_WORKER_ENABLED
+        value: "true"
+      - key: JOB_POLL_INTERVAL_MS
+        value: "5000"
+      - key: JOB_STALE_LOCK_MS
+        value: "300000"
+      - key: JOB_BATCH_SIZE
+        value: "10"
+      - key: ENABLE_WEBHOOK_SIMULATION
+        value: "false"
+      - key: EMAIL_PROVIDER
+        value: brevo
+      - key: PAYMENT_PROVIDER
+        value: zalopay
+      - key: ZALOPAY_ENDPOINT
+        value: https://sb-openapi.zalopay.vn/v2
+      - key: SHIPPING_PROVIDER
+        value: ghn
+      - key: GHN_ENDPOINT
+        value: https://dev-online-gateway.ghn.vn/shiip/public-api
+      - key: GHN_ADDRESS_MODE
+        value: NEW_2_LEVEL
+      - key: SHIPPING_FALLBACK_INTRA_VND
+        value: "25000"
+      - key: SHIPPING_FALLBACK_INTER_VND
+        value: "35000"
+      # --- Secrets & environment-specific URLs (set in Render Dashboard) ---
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: NEXT_PUBLIC_APP_URL
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM_ADDRESS
+        sync: false
+      - key: EMAIL_FROM_NAME
+        value: Fawn Fashion
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: ZALOPAY_APP_ID
+        sync: false
+      - key: ZALOPAY_KEY1
+        sync: false
+      - key: ZALOPAY_KEY2
+        sync: false
+      - key: ZALOPAY_CALLBACK_URL
+        sync: false
+      - key: ZALOPAY_RETURN_URL
+        sync: false
+      - key: GHN_TOKEN
+        sync: false
+      - key: GHN_SHOP_ID
+        sync: false
+      - key: GHN_WEBHOOK_TOKEN
+        sync: false

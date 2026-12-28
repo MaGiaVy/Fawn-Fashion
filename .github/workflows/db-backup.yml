@@ -1,0 +1,69 @@
+name: Weekly PostgreSQL Backup
+
+on:
+  schedule:
+    # Every Sunday at 02:00 UTC (09:00 Asia/Ho_Chi_Minh)
+    - cron: '0 2 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pg-dump:
+    name: Backup Supabase PostgreSQL (pg_dump)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate backup secret is configured
+        env:
+          SUPABASE_DIRECT_URL: ${{ secrets.SUPABASE_DIRECT_URL }}
+        run: |
+          if [ -z "$SUPABASE_DIRECT_URL" ]; then
+            echo "::error::Missing repository secret SUPABASE_DIRECT_URL. Configure it in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Install PostgreSQL 16 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-16
+
+      - name: Run pg_dump and compress (no credentials logged)
+        env:
+          PG_DIRECT_URL: ${{ secrets.SUPABASE_DIRECT_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p backups
+          STAMP=$(date -u +"%Y%m%d-%H%M%S")
+          OUT_FILE="backups/fawn-db-${STAMP}.sql.gz"
+
+          # Stream directly to gzip; never print connection string or dump contents
+          pg_dump "$PG_DIRECT_URL" \
+            --format=plain \
+            --no-owner \
+            --no-acl \
+            --clean \
+            --if-exists \
+            | gzip -9 > "$OUT_FILE"
+
+          gzip -t "$OUT_FILE"
+          SIZE=$(stat -c%s "$OUT_FILE")
+          if [ "$SIZE" -lt 100 ]; then
+            echo "::error::Backup archive is unexpectedly small (${SIZE} bytes)."
+            exit 1
+          fi
+          echo "Backup created successfully: ${OUT_FILE} (${SIZE} bytes)"
+
+      - name: Upload encrypted-at-rest GitHub Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fawn-pg-backup-${{ github.run_id }}
+          path: backups/*.sql.gz
+          retention-days: 30
+          if-no-files-found: error

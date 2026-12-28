@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { JobStatus, Prisma } from '@prisma/client';
 import { hostname } from 'node:os';
+import { redactError as redactErrorShared } from '../common/log-redaction';
 import { uuidv7 } from '../common/uuidv7';
 import { PrismaService } from '../prisma/prisma.service';
 import type { EnqueueJobInput, JobHandler, JobQueue, JobRecord } from './job-queue.interface';
@@ -44,10 +45,7 @@ function mapRawRow(row: RawJobRow): JobRecord {
 }
 
 export function redactError(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  return msg
-    .replace(/(bearer\s+|api[_-]?key[=:\s]+|token[=:\s]+|password[=:\s]+)[^\s,;]+/gi, '$1[REDACTED]')
-    .slice(0, 1000);
+  return redactErrorShared(err);
 }
 
 function redactEmailPayload(payload: Prisma.JsonValue): Prisma.InputJsonValue {
