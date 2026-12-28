@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { forwardRef, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type {
   Coupon,
   CouponDiscountType as PrismaCouponDiscountType,
@@ -115,6 +115,7 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 export class CouponService {
   constructor(
     private readonly prisma: PrismaService,
+    @Inject(forwardRef(() => ProductsService))
     private readonly products: ProductsService,
   ) {}
 

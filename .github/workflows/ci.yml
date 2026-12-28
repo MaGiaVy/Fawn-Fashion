@@ -144,6 +144,10 @@ jobs:
             fi
             sleep 1
           done
-          curl -sf http://localhost:4000/health
+          if ! curl -sf http://localhost:4000/health; then
+            echo "::error::API failed to become healthy. Log output:"
+            cat /tmp/fawn-api.log || true
+            exit 1
+          fi
 
           pnpm test:e2e

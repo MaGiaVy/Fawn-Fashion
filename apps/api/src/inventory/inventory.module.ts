@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { JobQueueModule } from '../job-queue/job-queue.module';
 import {
@@ -9,7 +9,7 @@ import {
 import { InventoryService } from './inventory.service';
 
 @Module({
-  imports: [AuthModule, JobQueueModule],
+  imports: [forwardRef(() => AuthModule), JobQueueModule],
   controllers: [
     AdminInventoryController,
     AdminWarehousesController,

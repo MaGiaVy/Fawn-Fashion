@@ -98,9 +98,11 @@ function isPrismaUniqueError(err: unknown): boolean {
 export class OrdersService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
+    @Inject(forwardRef(() => ProductsService))
     private readonly products: ProductsService,
     private readonly inventory: InventoryService,
     private readonly coupons: CouponService,
+    @Inject(forwardRef(() => CartService))
     private readonly cart: CartService,
     private readonly addresses: AddressesService,
     @Optional() @Inject(JOB_QUEUE) private readonly jobQueue?: JobQueue,
