@@ -107,7 +107,7 @@ Nếu đơn quá hạn thanh toán 15 phút hoặc email bị kẹt do app ngủ
 - [ ] Kết nối repo `MaGiaVy/Fawn-Fashion` bằng [`render.yaml`](../render.yaml) (Blueprint) hoặc tạo Web Service thủ công với build/start command trong `render.yaml`.
 - [ ] Điền đủ các biến `sync: false` trong Render Dashboard:
   - `DATABASE_URL`, `DIRECT_URL`
-  - `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` (ngẫu nhiên ≥ 32 ký tự)
+  - `JWT_ACCESS_SECRET` (ngẫu nhiên ≥ 32 ký tự; refresh token dùng opaque token hash SHA-256)
   - `CORS_ORIGIN=https://<your-app>.vercel.app` (**bắt buộc `https://`, không `*`, không `localhost`**)
   - `NEXT_PUBLIC_APP_URL=https://<your-app>.vercel.app`, `FRONTEND_URL=https://<your-app>.vercel.app`
   - `ZALOPAY_APP_ID`, `ZALOPAY_KEY1`, `ZALOPAY_KEY2`, `ZALOPAY_CALLBACK_URL=https://<your-api>.onrender.com/api/v1/webhooks/zalopay`, `ZALOPAY_RETURN_URL=https://<your-app>.vercel.app/checkout/result`

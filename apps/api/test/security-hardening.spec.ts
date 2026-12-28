@@ -22,8 +22,10 @@ import {
 import {
   assertCorsSecurityConfig,
   configureApp,
+  getTrustProxyHops,
 } from '../src/common/security-config';
 import { assertPaymentSecurityConfig } from '../src/payments/payments.types';
+import { assertShippingSecurityConfig } from '../src/shipping/shipping.types';
 
 class EchoDto {
   @IsString()
@@ -124,7 +126,51 @@ describe('Production Security Hardening (Checklist #3, #15, #16, #17, #18, #21, 
 
       process.env.ZALOPAY_RETURN_URL =
         'https://fawn-fashion.vercel.app/checkout/result';
+      process.env.ZALOPAY_ENDPOINT = 'http://sb-openapi.zalopay.vn/v2';
+      expect(() => assertPaymentSecurityConfig()).toThrow(/ZALOPAY_ENDPOINT/);
+
+      process.env.ZALOPAY_ENDPOINT = 'https://localhost:8443/v2';
+      expect(() => assertPaymentSecurityConfig()).toThrow(/ZALOPAY_ENDPOINT/);
+
+      process.env.ZALOPAY_ENDPOINT = 'https://sb-openapi.zalopay.vn/v2';
       expect(() => assertPaymentSecurityConfig()).not.toThrow();
+    });
+
+    it('resolves TRUST_PROXY_HOPS default (2 in prod, 1 in dev) and validates overrides', () => {
+      delete process.env.TRUST_PROXY_HOPS;
+      process.env.NODE_ENV = 'development';
+      process.env.APP_ENV = 'development';
+      expect(getTrustProxyHops()).toBe(1);
+
+      process.env.NODE_ENV = 'production';
+      process.env.APP_ENV = 'production';
+      expect(getTrustProxyHops()).toBe(2);
+
+      process.env.TRUST_PROXY_HOPS = '3';
+      expect(getTrustProxyHops()).toBe(3);
+
+      process.env.TRUST_PROXY_HOPS = '-1';
+      expect(() => getTrustProxyHops()).toThrow(/TRUST_PROXY_HOPS/);
+    });
+
+    it('requires GHN_WEBHOOK_TOKEN and https non-localhost GHN_ENDPOINT in production', () => {
+      process.env.NODE_ENV = 'production';
+      process.env.APP_ENV = 'production';
+      process.env.ENABLE_WEBHOOK_SIMULATION = 'false';
+      process.env.SHIPPING_PROVIDER = 'ghn';
+      process.env.GHN_TOKEN = 'real-token';
+      process.env.GHN_SHOP_ID = '123456';
+
+      process.env.GHN_ENDPOINT = 'http://dev-online-gateway.ghn.vn/shiip/public-api';
+      process.env.GHN_WEBHOOK_TOKEN = 'ghn-secret-token';
+      expect(() => assertShippingSecurityConfig()).toThrow(/GHN_ENDPOINT/);
+
+      process.env.GHN_ENDPOINT = 'https://dev-online-gateway.ghn.vn/shiip/public-api';
+      delete process.env.GHN_WEBHOOK_TOKEN;
+      expect(() => assertShippingSecurityConfig()).toThrow(/GHN_WEBHOOK_TOKEN/);
+
+      process.env.GHN_WEBHOOK_TOKEN = 'ghn-secret-token';
+      expect(() => assertShippingSecurityConfig()).not.toThrow();
     });
   });
 
@@ -262,6 +308,48 @@ describe('Production Security Hardening (Checklist #3, #15, #16, #17, #18, #21, 
         .post('/api/v1/security-probe/rate-limited')
         .set('X-Forwarded-For', ipB)
         .expect(200);
+    });
+
+    it('isolates rate-limit counters per client IP behind 2 proxies (Vercel -> Render)', async () => {
+      const prevHops = process.env.TRUST_PROXY_HOPS;
+      process.env.TRUST_PROXY_HOPS = '2';
+      const mod = await Test.createTestingModule({
+        imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }])],
+        controllers: [SecurityProbeController],
+        providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+      }).compile();
+      const twoHopApp = mod.createNestApplication<NestExpressApplication>();
+      configureApp(twoHopApp, ['https://fawn-fashion.vercel.app']);
+      await twoHopApp.init();
+
+      try {
+        const vercelEdgeIp = '76.76.21.21';
+        const clientA = '203.0.113.41';
+        const clientB = '198.51.100.42';
+
+        await request(twoHopApp.getHttpServer())
+          .post('/api/v1/security-probe/rate-limited')
+          .set('X-Forwarded-For', `${clientA}, ${vercelEdgeIp}`)
+          .expect(200);
+        await request(twoHopApp.getHttpServer())
+          .post('/api/v1/security-probe/rate-limited')
+          .set('X-Forwarded-For', `${clientA}, ${vercelEdgeIp}`)
+          .expect(200);
+        await request(twoHopApp.getHttpServer())
+          .post('/api/v1/security-probe/rate-limited')
+          .set('X-Forwarded-For', `${clientA}, ${vercelEdgeIp}`)
+          .expect(429);
+
+        // Client B behind the exact same Vercel edge IP gets a fresh bucket
+        await request(twoHopApp.getHttpServer())
+          .post('/api/v1/security-probe/rate-limited')
+          .set('X-Forwarded-For', `${clientB}, ${vercelEdgeIp}`)
+          .expect(200);
+      } finally {
+        await twoHopApp.close();
+        if (prevHops === undefined) delete process.env.TRUST_PROXY_HOPS;
+        else process.env.TRUST_PROXY_HOPS = prevHops;
+      }
     });
 
     it('rejects extra non-whitelisted fields like role or price (#3)', async () => {

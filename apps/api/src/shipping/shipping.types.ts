@@ -70,10 +70,23 @@ export function assertShippingSecurityConfig(): void {
   }
 
   const endpoint = (process.env.GHN_ENDPOINT ?? '').trim();
-  if (isProd && endpoint && LOCALHOST_HOST_PATTERN.test(endpoint)) {
-    throw new Error(
-      'SECURITY BOOT GUARD: GHN_ENDPOINT must not point to localhost in production.',
-    );
+  if (isProd && endpoint) {
+    let parsed: URL;
+    try {
+      parsed = new URL(endpoint);
+    } catch {
+      throw new Error(
+        'SECURITY BOOT GUARD: GHN_ENDPOINT must be a valid URL in production.',
+      );
+    }
+    if (
+      parsed.protocol !== 'https:' ||
+      LOCALHOST_HOST_PATTERN.test(endpoint)
+    ) {
+      throw new Error(
+        'SECURITY BOOT GUARD: GHN_ENDPOINT must be a public https:// URL (not localhost) in production.',
+      );
+    }
   }
 
   const requiresRealGhn = provider === 'ghn' || isProd;
@@ -85,6 +98,12 @@ export function assertShippingSecurityConfig(): void {
         'SECURITY BOOT GUARD: GHN_TOKEN and GHN_SHOP_ID are required when SHIPPING_PROVIDER=ghn or in production.',
       );
     }
+  }
+
+  if (isProd && !process.env.GHN_WEBHOOK_TOKEN?.trim()) {
+    throw new Error(
+      'SECURITY BOOT GUARD: GHN_WEBHOOK_TOKEN is required in production.',
+    );
   }
 }
 

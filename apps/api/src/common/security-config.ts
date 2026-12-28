@@ -73,6 +73,25 @@ export function assertCorsSecurityConfig(): string[] {
   return origins;
 }
 
+/**
+ * Resolves Express `trust proxy` hop count (security_spec.md §6.1):
+ * - Production defaults to 2 hops (Browser -> Vercel rewrite -> Render LB -> NestJS).
+ * - Non-production defaults to 1 hop.
+ */
+export function getTrustProxyHops(): number {
+  const raw = process.env.TRUST_PROXY_HOPS?.trim();
+  if (!raw) {
+    return isProductionEnvironment() ? 2 : 1;
+  }
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(
+      `SECURITY BOOT GUARD: TRUST_PROXY_HOPS must be a non-negative integer (got "${raw}").`,
+    );
+  }
+  return parsed;
+}
+
 /** Shared HTTP hardening setup used by both main.ts and HTTP security tests. */
 export function configureApp(
   app: NestExpressApplication,
@@ -80,7 +99,7 @@ export function configureApp(
 ): void {
   const origins = allowedOrigins ?? assertCorsSecurityConfig();
 
-  app.set('trust proxy', 1);
+  app.set('trust proxy', getTrustProxyHops());
   app.use(helmet());
   app.use(cookieParser());
   app.useBodyParser('json', { limit: '1mb' });

@@ -84,6 +84,26 @@ export function assertPaymentSecurityConfig(): void {
   }
 
   if (isProd) {
+    const endpoint = process.env.ZALOPAY_ENDPOINT?.trim();
+    if (endpoint) {
+      let parsedEndpoint: URL;
+      try {
+        parsedEndpoint = new URL(endpoint);
+      } catch {
+        throw new Error(
+          'SECURITY BOOT GUARD: ZALOPAY_ENDPOINT must be a valid URL in production.',
+        );
+      }
+      if (
+        parsedEndpoint.protocol !== 'https:' ||
+        /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])$/i.test(parsedEndpoint.hostname)
+      ) {
+        throw new Error(
+          'SECURITY BOOT GUARD: ZALOPAY_ENDPOINT must be a public https:// URL (not localhost) in production.',
+        );
+      }
+    }
+
     const callbackUrl = process.env.ZALOPAY_CALLBACK_URL?.trim();
     const returnUrl = process.env.ZALOPAY_RETURN_URL?.trim();
     for (const [name, raw] of [

@@ -76,6 +76,32 @@ jobs:
     runs-on: ubuntu-latest
     needs: verify
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fawn
+          POSTGRES_PASSWORD: fawn
+          POSTGRES_DB: fawn_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U fawn -d fawn_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql://fawn:fawn@localhost:5432/fawn_test?schema=public
+      DIRECT_URL: postgresql://fawn:fawn@localhost:5432/fawn_test?schema=public
+      JWT_ACCESS_SECRET: ci-e2e-access-secret-at-least-32-chars-long
+      API_URL: http://localhost:4000
+      EMAIL_PROVIDER: mock
+      PAYMENT_PROVIDER: mock
+      SHIPPING_PROVIDER: mock
+      JOB_WORKER_ENABLED: 'false'
+      E2E_LIVE_API: 'true'
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -94,8 +120,30 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Generate Prisma client & migrate
+        run: |
+          pnpm db:generate
+          pnpm db:migrate
+
+      - name: Build API
+        run: pnpm --filter @fawn/api build
+
       - name: Install Playwright Chromium
         run: pnpm --filter @fawn/web exec playwright install chromium --with-deps
 
-      - name: Run Playwright E2E smoke tests
-        run: pnpm test:e2e
+      - name: Run Playwright E2E smoke tests (UI + live API/Postgres)
+        run: |
+          set -euo pipefail
+          node apps/api/dist/main.js > /tmp/fawn-api.log 2>&1 &
+          API_PID=$!
+          trap 'kill $API_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:4000/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://localhost:4000/health
+
+          pnpm test:e2e

@@ -433,3 +433,50 @@ test('critical smoke: security headers, browse -> cart -> checkout -> order -> p
   await expect(page.getByText(ORDER_CODE).first()).toBeVisible();
   await expect(page.getByText('Áo Blazer Vải Thô Cát').first()).toBeVisible();
 });
+
+test('live backend smoke: Next.js /api/v1/* rewrite -> NestJS -> PostgreSQL (no mocks)', async ({
+  page,
+  request,
+}) => {
+  test.skip(
+    process.env.E2E_LIVE_API !== 'true',
+    'Set E2E_LIVE_API=true with live apps/api + PostgreSQL (enabled in CI)',
+  );
+
+  // 1. Direct API health check confirms PostgreSQL connection is live
+  const apiUrl = (process.env.API_URL ?? 'http://localhost:4000').replace(
+    /\/+$/,
+    '',
+  );
+  const healthRes = await request.get(`${apiUrl}/health`);
+  expect(healthRes.status()).toBe(200);
+  const healthBody = (await healthRes.json()) as {
+    status: string;
+    db: string;
+  };
+  expect(healthBody.status).toBe('ok');
+  expect(healthBody.db).toBe('up');
+
+  // 2. Same-origin Next.js rewrite /api/v1/products -> NestJS -> PostgreSQL
+  const productsRes = await request.get('/api/v1/products?limit=5');
+  expect(productsRes.status()).toBe(200);
+  expect(productsRes.headers()['x-content-type-options']).toBe('nosniff');
+  const productsBody = (await productsRes.json()) as {
+    success: boolean;
+    data: { items: unknown[] };
+    meta: { page: number };
+  };
+  expect(productsBody.success).toBe(true);
+  expect(Array.isArray(productsBody.data.items)).toBe(true);
+  expect(productsBody.meta.page).toBe(1);
+
+  // 3. Real browser load on /catalog hits /api/v1/products without page.route mocks
+  const [liveProductsResponse] = await Promise.all([
+    page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/v1/products') && res.request().method() === 'GET',
+    ),
+    page.goto('/catalog'),
+  ]);
+  expect(liveProductsResponse.status()).toBe(200);
+});

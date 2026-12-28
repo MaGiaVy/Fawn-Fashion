@@ -7,8 +7,8 @@ services:
     plan: free
     region: singapore
     autoDeploy: true
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @fawn/api prisma:generate && pnpm --filter @fawn/api build
-    startCommand: pnpm --filter @fawn/api prisma:migrate && pnpm --filter @fawn/api start
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @fawn/api prisma:generate && pnpm --filter @fawn/api prisma:migrate && pnpm --filter @fawn/api build
+    startCommand: pnpm --filter @fawn/api start
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
@@ -17,6 +17,8 @@ services:
         value: production
       - key: APP_VERSION
         value: 1.0.0
+      - key: TRUST_PROXY_HOPS
+        value: "2"
       - key: BCRYPT_COST
         value: "12"
       - key: JWT_ACCESS_TTL
@@ -57,8 +59,6 @@ services:
       - key: DIRECT_URL
         sync: false
       - key: JWT_ACCESS_SECRET
-        sync: false
-      - key: JWT_REFRESH_SECRET
         sync: false
       - key: CORS_ORIGIN
         sync: false
