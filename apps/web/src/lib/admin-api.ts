@@ -171,7 +171,7 @@ export interface AdminSizeGuideItem {
   notes: string | null;
 }
 
-async function adminFetchRaw(
+export async function adminFetchRaw(
   input: string,
   init: RequestInit = {},
 ): Promise<Response> {
@@ -225,7 +225,7 @@ interface AdminPaginatedBody<T> {
   };
 }
 
-async function adminRequest<T>(
+export async function adminRequest<T>(
   input: string,
   init: RequestInit = {},
 ): Promise<T> {
@@ -248,7 +248,7 @@ async function adminRequest<T>(
   return body.data as T;
 }
 
-async function adminPaginatedRequest<T>(
+export async function adminPaginatedRequest<T>(
   input: string,
 ): Promise<PaginatedResult<T>> {
   const res = await adminFetchRaw(input, { method: 'GET' });

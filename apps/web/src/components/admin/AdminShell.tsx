@@ -436,15 +436,6 @@ export function AdminShell({ children }: { children: ReactNode }) {
                             }`}
                           >
                             <span>{item.label}</span>
-                            {item.phase === '11B' && (
-                              <span
-                                className={`font-mono text-[10px] ${
-                                  active ? 'text-on-ink/70' : 'text-subtle'
-                                }`}
-                              >
-                                11B
-                              </span>
-                            )}
                           </Link>
                         </li>
                       );

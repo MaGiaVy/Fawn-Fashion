@@ -131,11 +131,11 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   },
   {
     id: 'reviews',
-    label: 'Đánh giá & CMS',
+    label: 'Đánh giá & Thông báo',
     href: '/admin/reviews',
     section: 'operations',
-    requiredAnyPermissions: ['reviews.read', 'cms.manage'],
-    keywords: ['reviews', 'danh gia', 'cms', 'banner'],
+    requiredAnyPermissions: ['reviews.read', 'notifications.logs.read', 'cms.manage'],
+    keywords: ['reviews', 'danh gia', 'notifications', 'thong bao', 'dlq', 'cms'],
     phase: '11B',
   },
 ];
@@ -144,7 +144,7 @@ export const ADMIN_SECTION_LABELS: Record<AdminNavItem['section'], string> = {
   core: 'Điều hành',
   catalog: 'Danh mục & Sản phẩm',
   governance: 'Nhân sự, Khách hàng & Audit',
-  operations: 'Vận hành (11B)',
+  operations: 'Vận hành',
 };
 
 export function hasAnyPermission(

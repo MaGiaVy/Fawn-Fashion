@@ -5,6 +5,8 @@ dist/
 build/
 coverage/
 *.tsbuildinfo
+playwright-report/
+test-results/
 
 # Environment & secrets
 .env
