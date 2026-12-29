@@ -101,6 +101,7 @@ jobs:
       SHIPPING_PROVIDER: mock
       JOB_WORKER_ENABLED: 'false'
       E2E_LIVE_API: 'true'
+      LIVE_E2E: '1'
 
     steps:
       - name: Checkout repository
@@ -120,13 +121,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Generate Prisma client & migrate
+      - name: Generate Prisma client, migrate & seed
         run: |
           pnpm db:generate
           pnpm db:migrate
+          pnpm db:seed
 
-      - name: Build API
-        run: pnpm --filter @fawn/api build
+      - name: Build API & Web
+        run: pnpm build
 
       - name: Install Playwright Chromium
         run: pnpm --filter @fawn/web exec playwright install chromium --with-deps

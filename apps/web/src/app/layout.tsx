@@ -58,6 +58,9 @@ export const metadata: Metadata = {
   title: 'Fawn — Hai Thời Đại (1968 · Báo In ↔ 2026 · Flagship)',
   description:
     'Thương hiệu thời trang Việt Fawn — giao thoa giữa Nhật báo Sài Gòn 1968 và Flagship Tối giản 2026.',
+  icons: {
+    icon: '/images/fawn_logo_v7b_modern_2026.jpg',
+  },
 };
 
 const fontVariables = [

@@ -118,6 +118,8 @@ export class ChangePasswordDto {
   confirm_password!: string;
 }
 
+const SESSION_HINT_COOKIE_NAME = 'fawn_has_session';
+
 function setRefreshCookie(res: Response, token: string, maxAgeMs: number): void {
   const isProd = process.env.NODE_ENV === 'production';
   res.cookie(REFRESH_COOKIE_NAME, token, {
@@ -125,6 +127,14 @@ function setRefreshCookie(res: Response, token: string, maxAgeMs: number): void 
     secure: isProd,
     sameSite: 'lax',
     path: REFRESH_COOKIE_PATH,
+    maxAge: maxAgeMs,
+  });
+  // Non-sensitive boolean hint so /login avoids an unauthenticated 401 refresh probe
+  res.cookie(SESSION_HINT_COOKIE_NAME, '1', {
+    httpOnly: false,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
     maxAge: maxAgeMs,
   });
 }
@@ -136,6 +146,12 @@ function clearRefreshCookie(res: Response): void {
     secure: isProd,
     sameSite: 'lax',
     path: REFRESH_COOKIE_PATH,
+  });
+  res.clearCookie(SESSION_HINT_COOKIE_NAME, {
+    httpOnly: false,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
   });
 }
 

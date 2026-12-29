@@ -13,6 +13,7 @@ import {
 import {
   AuthApiError,
   forgotPasswordRequest,
+  getAccessToken,
   loginRequest,
   logoutRequest,
   refreshSessionRequest,
@@ -112,8 +113,12 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
     setWipePct(isClassic ? 0 : 100);
   }, [isClassic]);
 
-  // Attempt silent session restore from HttpOnly refresh cookie on mount
+  // Attempt silent session restore from HttpOnly refresh cookie on mount (only when session hint exists)
   useEffect(() => {
+    const hasHint =
+      Boolean(getAccessToken()) ||
+      document.cookie.split('; ').includes('fawn_has_session=1');
+    if (!hasHint) return;
     let active = true;
     refreshSessionRequest()
       .then((res) => {
