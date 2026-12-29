@@ -213,7 +213,7 @@ function AuthPageInner({ initialTab }: { initialTab: AuthTab }) {
         remember_me: rememberMe,
       });
       setCurrentUser(session.user);
-      await refreshCart();
+      void refreshCart();
       const mergeNotes =
         session.cart_merge_result?.warnings
           ?.map((w) => w.message)

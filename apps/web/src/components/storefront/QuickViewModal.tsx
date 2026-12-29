@@ -1,6 +1,7 @@
 'use client';
 
 import { AnimatePresence, motion } from 'motion/react';
+import Link from 'next/link';
 import { useState } from 'react';
 import {
   formatVnd,
@@ -127,43 +128,56 @@ export function QuickViewModal() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-gutter-sm pt-2">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    addToCart(product.id, size, e.currentTarget, {
-                      slug: product.slug,
-                      preferredColorSlug: product.preferredColorSlug,
-                    });
-                    closeQuickView();
-                  }}
-                  className={`flex-1 py-gutter-md font-label text-label-lg uppercase transition-colors ${
+              <div className="space-y-2 pt-2">
+                <div className="flex items-center gap-gutter-sm">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      addToCart(product.id, size, e.currentTarget, {
+                        slug: product.slug,
+                        preferredColorSlug: product.preferredColorSlug,
+                      });
+                      closeQuickView();
+                    }}
+                    className={`flex-1 py-gutter-md font-label text-label-lg uppercase transition-colors ${
+                      isClassic
+                        ? 'bg-primary text-on-primary hover:bg-primary-deep'
+                        : 'bg-ink text-on-ink hover:bg-muted'
+                    }`}
+                  >
+                    Thêm vào giỏ · {size}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleFav(product.id)}
+                    aria-label="Lưu yêu thích"
+                    aria-pressed={favs.has(product.id)}
+                    className="flex h-11 w-12 items-center justify-center border border-current hover:bg-surface"
+                  >
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill={favs.has(product.id) ? '#b3261e' : 'none'}
+                      stroke={favs.has(product.id) ? '#b3261e' : 'currentColor'}
+                      strokeWidth="1.6"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 20.5s-7.5-4.7-9.5-9A5.4 5.4 0 0 1 12 6a5.4 5.4 0 0 1 9.5 5.5c-2 4.3-9.5 9-9.5 9Z" />
+                    </svg>
+                  </button>
+                </div>
+                <Link
+                  href={`/products/${product.slug}${isClassic ? '?era=1968' : ''}`}
+                  onClick={closeQuickView}
+                  className={`block w-full border py-2.5 text-center font-label text-label-md uppercase tracking-wider transition-colors ${
                     isClassic
-                      ? 'bg-primary text-on-primary hover:bg-primary-deep'
-                      : 'bg-ink text-on-ink hover:bg-muted'
+                      ? 'border-roast text-roast hover:bg-roast hover:text-on-roast'
+                      : 'border-ink text-ink hover:bg-ink hover:text-on-ink'
                   }`}
                 >
-                  Thêm vào giỏ · {size}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toggleFav(product.id)}
-                  aria-label="Lưu yêu thích"
-                  aria-pressed={favs.has(product.id)}
-                  className="flex h-11 w-12 items-center justify-center border border-current hover:bg-surface"
-                >
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill={favs.has(product.id) ? '#b3261e' : 'none'}
-                    stroke={favs.has(product.id) ? '#b3261e' : 'currentColor'}
-                    strokeWidth="1.6"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 20.5s-7.5-4.7-9.5-9A5.4 5.4 0 0 1 12 6a5.4 5.4 0 0 1 9.5 5.5c-2 4.3-9.5 9-9.5 9Z" />
-                  </svg>
-                </button>
+                  Xem trang chi tiết đầy đủ →
+                </Link>
               </div>
             </div>
           </motion.div>

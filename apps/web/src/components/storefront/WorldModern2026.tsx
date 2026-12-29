@@ -164,16 +164,14 @@ export function WorldModern2026() {
 
           <a
             href="#top-2026"
-            className="flex items-center gap-gutter-sm lg:justify-self-center"
+            className="flex items-center lg:justify-self-center"
+            aria-label="FAWN"
           >
             <img
               src="/images/fawn_logo_v7b_modern_2026.jpg"
-              alt="Biểu trưng Fawn 2026"
-              className="h-8 w-8 border border-ink/20 object-cover"
+              alt="FAWN"
+              className="h-9 w-auto object-contain mix-blend-multiply"
             />
-            <span className="font-headline text-title-md uppercase tracking-[0.22em] text-ink">
-              FAWN
-            </span>
           </a>
 
           <div className="flex items-center justify-self-end gap-4 sm:gap-gutter-lg">

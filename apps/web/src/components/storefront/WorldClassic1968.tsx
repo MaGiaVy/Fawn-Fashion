@@ -51,16 +51,13 @@ export function WorldClassic1968() {
           </div>
 
           <div className="flex flex-col items-center text-center md:col-span-8">
-            <div className="mb-gutter-xs flex items-center justify-center gap-gutter-md">
+            <h1 className="mb-gutter-xs flex items-center justify-center">
               <img
                 src="/images/fawn_logo_v7a_heritage_1968.jpg"
-                alt="Logo Fawn 1968 V7A"
-                className="h-12 w-12 rounded-xs border-2 border-roast object-cover"
+                alt="FAWN"
+                className="h-14 w-auto object-contain mix-blend-multiply sm:h-16"
               />
-              <h1 className="vi-reveal-safe font-display text-display-lg-mobile tracking-tight text-roast sm:text-display-lg">
-                FAWN
-              </h1>
-            </div>
+            </h1>
             <p className="font-body text-body-lg italic text-crema">
               Nhật Báo Thời Trang Di Sản &amp; Tiệm May Đo Thủ Công
             </p>

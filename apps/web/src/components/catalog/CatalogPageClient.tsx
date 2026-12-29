@@ -277,27 +277,16 @@ export function CatalogPageClient() {
       >
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-gutter-lg">
           <div className="flex items-center gap-3">
-            <Link href="/" className="flex items-center gap-2.5">
+            <Link href="/" className="flex items-center" aria-label="FAWN">
               <img
                 src={
                   isClassic
                     ? '/images/fawn_logo_v7a_heritage_1968.jpg'
                     : '/images/fawn_logo_v7b_modern_2026.jpg'
                 }
-                alt="Fawn Logo"
-                className={`h-9 w-9 object-cover ${
-                  isClassic ? 'rounded-xs border border-roast' : 'border border-ink'
-                }`}
+                alt="FAWN"
+                className="h-9 w-auto object-contain mix-blend-multiply"
               />
-              <span
-                className={
-                  isClassic
-                    ? 'font-display text-headline-md tracking-tight text-roast'
-                    : 'font-headline text-title-md uppercase tracking-[0.18em] text-ink'
-                }
-              >
-                FAWN
-              </span>
             </Link>
             <span className="font-mono text-[11px] uppercase text-subtle">
               / Danh mục &amp; Tìm kiếm

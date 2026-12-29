@@ -665,16 +665,14 @@ function AccountPageInner() {
 
             <Link
               href="/"
-              className="flex items-center gap-2 justify-self-center"
+              className="flex items-center justify-self-center"
+              aria-label="FAWN"
             >
               <img
                 src="/images/fawn_logo_v7b_modern_2026.jpg"
-                alt="Biểu trưng Fawn"
-                className="h-8 w-auto border border-ink/20 object-contain"
+                alt="FAWN"
+                className="h-9 w-auto object-contain mix-blend-multiply"
               />
-              <span className="font-headline text-title-md uppercase tracking-widest text-ink">
-                FAWN
-              </span>
             </Link>
 
             <div className="flex items-center gap-5 justify-self-end">
@@ -710,20 +708,15 @@ function AccountPageInner() {
       {isClassic && (
         <header className="border-b-4 border-double border-roast bg-foam">
           <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-            <Link href="/" className="flex items-center gap-3">
+            <Link href="/" className="flex items-center gap-3" aria-label="FAWN">
               <img
                 src="/images/fawn_logo_v7a_heritage_1968.jpg"
-                alt="Logo Fawn 1968"
-                className="h-10 w-auto border-2 border-roast object-contain"
+                alt="FAWN"
+                className="h-11 w-auto object-contain mix-blend-multiply"
               />
-              <div>
-                <span className="block font-display text-headline-md leading-none text-roast">
-                  FAWN
-                </span>
-                <span className="font-mono text-label-md text-crema">
-                  Ấn bản 1968 · Thẻ Khách Hàng Lưu Trữ
-                </span>
-              </div>
+              <span className="hidden border-l border-roast/30 pl-3 font-mono text-label-md text-crema sm:inline">
+                Ấn bản 1968 · Thẻ Khách Hàng Lưu Trữ
+              </span>
             </Link>
             <div className="flex flex-wrap items-center gap-4">
               <Link

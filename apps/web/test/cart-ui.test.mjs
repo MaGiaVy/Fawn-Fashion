@@ -110,6 +110,7 @@ test('/cart preserves active era (1968 <-> 2026) and Storefront/QuickView/Catalo
   assert.match(classic, /addToCart\(/);
   assert.match(modern, /addToCart\(/);
   assert.match(quickView, /addToCart\(/);
+  assert.match(quickView, /\/products\/\$\{product\.slug\}/);
   assert.match(catalog, /addToCart\(/);
-  assert.match(authPage, /await refreshCart\(\)/);
+  assert.match(authPage, /(?:await|void)\s+refreshCart\(\)/);
 });

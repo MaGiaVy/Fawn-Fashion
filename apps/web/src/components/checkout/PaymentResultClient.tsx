@@ -218,7 +218,8 @@ function PaymentResultInner({ orderCode }: { orderCode: string }) {
         <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-4 px-4 py-4 sm:px-gutter-lg">
           <Link
             href={isClassic ? '/?era=1968' : '/'}
-            className="flex items-center gap-2.5"
+            className="flex items-center"
+            aria-label="FAWN"
           >
             <img
               src={
@@ -226,22 +227,9 @@ function PaymentResultInner({ orderCode }: { orderCode: string }) {
                   ? '/images/fawn_logo_v7a_heritage_1968.jpg'
                   : '/images/fawn_logo_v7b_modern_2026.jpg'
               }
-              alt="Fawn Logo"
-              className={
-                isClassic
-                  ? 'h-9 w-9 rounded-xs border border-roast object-cover'
-                  : 'h-9 w-9 border border-ink object-cover'
-              }
+              alt="FAWN"
+              className="h-9 w-auto object-contain mix-blend-multiply"
             />
-            <span
-              className={
-                isClassic
-                  ? 'font-display text-2xl text-roast'
-                  : 'font-headline text-xl font-semibold uppercase tracking-[0.06em] text-ink'
-              }
-            >
-              FAWN
-            </span>
           </Link>
           <Link
             href={isClassic ? '/account?era=1968' : '/account'}

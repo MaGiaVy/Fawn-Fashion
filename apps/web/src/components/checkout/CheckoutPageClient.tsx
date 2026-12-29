@@ -433,7 +433,8 @@ function CheckoutPageInner() {
           <div className="flex items-center gap-3">
             <Link
               href={isClassic ? '/?era=1968' : '/'}
-              className="flex items-center gap-2.5"
+              className="flex items-center"
+              aria-label="FAWN"
             >
               <img
                 src={
@@ -441,22 +442,9 @@ function CheckoutPageInner() {
                     ? '/images/fawn_logo_v7a_heritage_1968.jpg'
                     : '/images/fawn_logo_v7b_modern_2026.jpg'
                 }
-                alt="Fawn Logo"
-                className={
-                  isClassic
-                    ? 'h-9 w-9 rounded-xs border border-roast object-cover'
-                    : 'h-9 w-9 border border-ink object-cover'
-                }
+                alt="FAWN"
+                className="h-9 w-auto object-contain mix-blend-multiply"
               />
-              <span
-                className={
-                  isClassic
-                    ? 'font-display text-2xl text-roast'
-                    : 'font-headline text-xl font-semibold uppercase tracking-[0.06em] text-ink'
-                }
-              >
-                FAWN
-              </span>
             </Link>
             <span className="hidden font-mono text-[10px] uppercase tracking-wider text-subtle sm:inline">
               {isClassic ? '1968 · Hóa Đơn Đặt Hàng' : '2026 · Flagship Checkout'}
