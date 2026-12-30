@@ -7,7 +7,7 @@ services:
     plan: free
     region: singapore
     autoDeploy: true
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @fawn/api prisma:generate && pnpm --filter @fawn/api prisma:migrate && pnpm --filter @fawn/api build
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @fawn/api prisma:generate && pnpm --filter @fawn/api prisma:migrate && pnpm --filter @fawn/api build
     startCommand: pnpm --filter @fawn/api start
     healthCheckPath: /health
     envVars:
@@ -37,8 +37,9 @@ services:
         value: "10"
       - key: ENABLE_WEBHOOK_SIMULATION
         value: "false"
+      # shortcut: switch back to brevo once Brevo SMS verification completes
       - key: EMAIL_PROVIDER
-        value: brevo
+        value: mock
       - key: PAYMENT_PROVIDER
         value: zalopay
       - key: ZALOPAY_ENDPOINT
