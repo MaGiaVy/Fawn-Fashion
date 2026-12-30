@@ -698,9 +698,9 @@ export function ProductDetailClient({ slug }: { slug: string }) {
               </dl>
             </div>
           </section>
-
-          <ProductReviewsSection slug={product.slug} isClassic={isClassic} />
         </div>
+
+        <ProductReviewsSection slug={product.slug} isClassic={isClassic} />
       </main>
 
       {/* Size Guide Modal (100% opaque background) */}
